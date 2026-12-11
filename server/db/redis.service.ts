@@ -114,6 +114,26 @@ export class RedisService {
   };
 
   /**
+   * Записывает значение, только если ключа ещё нет, и задаёт время жизни
+   * @param key - логический ключ без префикса приложения
+   * @param value - значение, которое будет сохранено как JSON
+   * @param timeSeconds - время жизни записи в секундах
+   * @returns true, если ключ записан этой операцией
+   */
+  public setIfAbsent = async (key: string, value: unknown, timeSeconds: number): Promise<boolean> => {
+    const result = await this.getConnectedRedisClient().set(
+      `${this.commonOptions.prefix}${key}`,
+      JSON.stringify(value),
+      {
+        condition: 'NX',
+        expiration: { type: 'EX', value: timeSeconds },
+      },
+    );
+
+    return result === 'OK';
+  };
+
+  /**
    * Увеличивает счётчик по ключу; при первом обращении задаёт TTL окна
    * @param key - логический ключ без префикса приложения
    * @param windowSeconds - длительность окна в секундах

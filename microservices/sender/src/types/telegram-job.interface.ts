@@ -13,4 +13,6 @@ export interface TelegramJobInterface {
 export interface TelegramAdminJobInterface extends Pick<TelegramJobInterface, 'options'> {
   messageRu: string | string[];
   messageEn: string | string[];
+  /** Полное письмо о заказе, если Telegram не доставил уведомление о создании */
+  isNewOrderAlert?: boolean;
 }

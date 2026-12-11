@@ -59,6 +59,7 @@ COPY --from=builder /app/dist/server ./server
 COPY --from=builder /app/dist/shared ./shared
 COPY --from=builder /app/dist/microservices/sender ./microservices/sender
 COPY --from=builder /app/dist/src ./src
+COPY --from=builder /app/src/images/logo.svg ./src/images/logo.svg
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/tsconfig.json ./
 COPY --from=builder /app/next.config.js ./

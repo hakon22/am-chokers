@@ -1,4 +1,4 @@
-import { Queue } from 'bullmq';
+import { Queue, type JobsOptions } from 'bullmq';
 import { Singleton } from 'typescript-ioc';
 
 import { redisConfig } from '@server/db/database.service';
@@ -10,14 +10,31 @@ import type { NpdNalogOrderInterface } from '@server/types/integration/npd-nalog
 
 @Singleton
 export class BullMQQueuesService {
-  private readonly createQueue = (queue: BullMQQueuesEnum) => new Queue(queue, { connection: redisConfig });
+  private readonly repeatedDeliveryJobOptions: JobsOptions = {
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 20000,
+    },
+  };
+
+  /**
+   * Создаёт очередь BullMQ
+   * @param queue - имя очереди
+   * @param defaultJobOptions - повторы и пауза для задач этой очереди
+   * @returns очередь
+   */
+  private readonly createQueue = (queue: BullMQQueuesEnum, defaultJobOptions?: JobsOptions) => new Queue(queue, {
+    connection: redisConfig,
+    defaultJobOptions,
+  });
 
   private readonly queues: Record<BullMQQueuesEnum, Queue> = {
-    [BullMQQueuesEnum.SMS_CODE_QUEUE]: this.createQueue(BullMQQueuesEnum.SMS_CODE_QUEUE),
-    [BullMQQueuesEnum.SMS_PASSWORD_QUEUE]: this.createQueue(BullMQQueuesEnum.SMS_PASSWORD_QUEUE),
-    [BullMQQueuesEnum.SMS_RECEIPT_QUEUE]: this.createQueue(BullMQQueuesEnum.SMS_RECEIPT_QUEUE),
-    [BullMQQueuesEnum.TELEGRAM_QUEUE]: this.createQueue(BullMQQueuesEnum.TELEGRAM_QUEUE),
-    [BullMQQueuesEnum.TELEGRAM_ADMIN_QUEUE]: this.createQueue(BullMQQueuesEnum.TELEGRAM_ADMIN_QUEUE),
+    [BullMQQueuesEnum.SMS_CODE_QUEUE]: this.createQueue(BullMQQueuesEnum.SMS_CODE_QUEUE, this.repeatedDeliveryJobOptions),
+    [BullMQQueuesEnum.SMS_PASSWORD_QUEUE]: this.createQueue(BullMQQueuesEnum.SMS_PASSWORD_QUEUE, this.repeatedDeliveryJobOptions),
+    [BullMQQueuesEnum.SMS_RECEIPT_QUEUE]: this.createQueue(BullMQQueuesEnum.SMS_RECEIPT_QUEUE, this.repeatedDeliveryJobOptions),
+    [BullMQQueuesEnum.TELEGRAM_QUEUE]: this.createQueue(BullMQQueuesEnum.TELEGRAM_QUEUE, this.repeatedDeliveryJobOptions),
+    [BullMQQueuesEnum.TELEGRAM_ADMIN_QUEUE]: this.createQueue(BullMQQueuesEnum.TELEGRAM_ADMIN_QUEUE, this.repeatedDeliveryJobOptions),
     [BullMQQueuesEnum.CDEK_DELIVERY_QUEUE]: this.createQueue(BullMQQueuesEnum.CDEK_DELIVERY_QUEUE),
     [BullMQQueuesEnum.NPD_NALOG_QUEUE]: this.createQueue(BullMQQueuesEnum.NPD_NALOG_QUEUE),
   };

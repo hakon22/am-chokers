@@ -335,7 +335,7 @@ export class OrderService extends BaseService {
       `${process.env.NEXT_PUBLIC_PRODUCTION_HOST}${routes.page.admin.allOrders}/${order.id}`,
     ];
 
-    this.bullMQQueuesService.sendTelegramAdminMessage({ messageRu, messageEn });
+    this.bullMQQueuesService.sendTelegramAdminMessage({ messageRu, messageEn, isNewOrderAlert: true });
 
     const url = await this.acquiringService.createOrder(order, AcquiringTypeEnum.YOOKASSA, user.lang) as string;
 

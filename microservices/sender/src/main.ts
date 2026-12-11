@@ -7,6 +7,7 @@ import { RedisService } from '@server/db/redis.service';
 import { OrderService } from '@server/services/order/order.service';
 import { CDEKService } from '@server/services/delivery/cdek.service';
 import { TelegramBotService } from '@server/services/integration/telegram-bot.service';
+import { MailService } from '@server/services/integration/mail.service';
 
 class Sender {
   private readonly bullMQWorker = Container.get(BullMQWorker);
@@ -23,13 +24,22 @@ class Sender {
 
   private readonly telegramBotService = Container.get(TelegramBotService);
 
+  private readonly mailService = Container.get(MailService);
+
   public init = async () => {
     try {
       await this.databaseService.init();
       await this.redisService.init();
       await this.orderService.subscribe();
-      await this.CDEKService.init();
+
+      try {
+        await this.CDEKService.init();
+      } catch (error) {
+        this.loggerService.error('Sender', 'СДЭК не инициализирован, запуск продолжается', error);
+      }
+
       await this.telegramBotService.init({ mode: 'outboundOnly' });
+      await this.mailService.init();
       this.bullMQWorker.init();
       this.loggerService.info('Сервис BullMQ Worker успешно запущен');
 

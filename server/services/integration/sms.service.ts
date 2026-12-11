@@ -35,6 +35,19 @@ export interface SmsReceiptParameterInterface extends SmsParameterInterface {
   receipt: string;
 }
 
+interface SmsProstoPushResponse {
+  response?: {
+    msg?: {
+      err_code?: string;
+      text?: string;
+      type?: string;
+    };
+    data?: {
+      id?: string;
+    } | null;
+  };
+}
+
 /** Маршрут: пресет (код / пароль / чек) или явный оператор для произвольного текста. */
 export type SmsRouting =
   | { preset: SmsMessagePreset; }
@@ -264,6 +277,12 @@ export class SmsService {
     throw new Error(data?.message ?? 'MainSMS');
   };
 
+  /**
+   * Отправляет SMS через SMS Prosto и считает успехом только принятое сообщение
+   * @param phone - номер получателя
+   * @param text - текст сообщения
+   * @returns пустой объект, если провайдер принял сообщение к отправке
+   */
   private sendViaSmsProsto = async (phone: string, text: string): Promise<Record<string, never>> => {
     const body = {
       method: 'push_msg',
@@ -274,8 +293,17 @@ export class SmsService {
       sender_name: 'AM-PROJECTS',
     };
 
-    await axios.post('https://ssl.bs00.ru', qs.stringify(body));
-    return {};
+    const { data } = await axios.post<SmsProstoPushResponse>('https://ssl.bs00.ru', qs.stringify(body));
+    const providerMessage = data?.response?.msg;
+
+    if (providerMessage?.err_code === '0') {
+      return {};
+    }
+
+    const providerText = providerMessage?.text;
+    const errorCode = providerMessage?.err_code ?? 'нет ответа';
+
+    throw new Error(providerText ? `SMS Prosto: ${providerText}` : `SMS Prosto: err_code ${errorCode}`);
   };
 
   private getMainSmsUrlParams = (options: MainSmsRequestInterface) => {

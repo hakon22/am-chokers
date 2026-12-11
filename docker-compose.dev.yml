@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+      secrets:
+        - app_env
     image: amchokers-dev:latest
     env_file: .env
     extra_hosts:
@@ -23,3 +25,7 @@ services:
       - "C:/srv/logs:/srv/logs"
       - "C:/Program Files/Git/am-chokers/public:/app/public"
     command: start:sender:docker:dev
+
+secrets:
+  app_env:
+    file: .env

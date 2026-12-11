@@ -8,10 +8,9 @@ FROM node:25-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-COPY .env .
 RUN mkdir -p ./public
 
-RUN npm run build
+RUN --mount=type=secret,id=app_env,target=/app/.env npm run build
 RUN npx tsc && npx tsc-alias --resolve-full-paths
 
 # Финальный образ
@@ -23,6 +22,7 @@ COPY --from=builder /app/dist/server ./server
 COPY --from=builder /app/dist/shared ./shared
 COPY --from=builder /app/dist/microservices/sender ./microservices/sender
 COPY --from=builder /app/dist/src ./src
+COPY --from=builder /app/src/images/logo.svg ./src/images/logo.svg
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/tsconfig.json ./
 COPY --from=builder /app/next.config.js ./

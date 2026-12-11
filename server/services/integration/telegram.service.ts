@@ -330,9 +330,17 @@ export class TelegramService {
    * @param telegramId - id чата Telegram (группа или пользователь)
    * @param item - товар при публикации в группу; `null`, если это обычная рассылка с фото
    * @param options - дополнительные опции Telegraf
+   * @param isLastDeliveryAttempt - снимать лок публикации и звать разработчика только на последней попытке очереди
    * @returns результат sendMediaGroup, текст и история сообщения при успехе
    */
-  public sendMessageWithPhotos = async (message: string | string[], images: string[], telegramId: string, item: ItemEntity | null = null, options?: Types.ExtraReplyMessage) => {
+  public sendMessageWithPhotos = async (
+    message: string | string[],
+    images: string[],
+    telegramId: string,
+    item: ItemEntity | null = null,
+    options?: Types.ExtraReplyMessage,
+    isLastDeliveryAttempt = true,
+  ) => {
     const text = this.serializeText(message);
 
     const media: (InputMediaPhoto | InputMediaVideo)[] = images.map((image, index) => ({
@@ -381,7 +389,7 @@ export class TelegramService {
     } catch (error) {
       this.loggerService.error(this.TAG, `Ошибка отправки сообщения на telegramId ${telegramId} :(`, error);
 
-      if (!_.isNil(item)) {
+      if (!_.isNil(item) && isLastDeliveryAttempt) {
         await this.rollbackDeferredPublicationLock(item);
         await this.notifyDeveloperAboutPublicationError(item, telegramId, error);
       }
@@ -395,19 +403,36 @@ export class TelegramService {
    * @param messageRu - текст для русскоязычного админа
    * @param messageEn - текст для англоязычного админа
    * @param options - дополнительные опции Telegraf
+   * @returns число чатов, которым Telegram вернул message_id
    */
-  public sendAdminMessages = async (messageRu: string | string[], messageEn: string | string[], options?: Types.ExtraReplyMessage) => {
-    for (const tgId of [process.env.TELEGRAM_CHAT_ID, process.env.TELEGRAM_CHAT_ID2].filter(Boolean)) {
-      const adminUser = await UserEntity.findOne({ select: ['id', 'lang', 'telegramId'], where: { telegramId: tgId } });
+  public sendAdminMessages = async (
+    messageRu: string | string[],
+    messageEn: string | string[],
+    options?: Types.ExtraReplyMessage,
+  ): Promise<{ deliveredCount: number; }> => {
+    let deliveredCount = 0;
+    const telegramChatIds = [process.env.TELEGRAM_CHAT_ID, process.env.TELEGRAM_CHAT_ID2].filter(Boolean);
 
-      if (!adminUser?.telegramId) {
-        continue;
+    for (const telegramChatId of telegramChatIds) {
+      try {
+        const adminUser = await UserEntity.findOne({ select: ['id', 'lang', 'telegramId'], where: { telegramId: telegramChatId } });
+
+        if (_.isNil(adminUser?.telegramId) || _.isEmpty(adminUser.telegramId)) {
+          continue;
+        }
+
+        const message = adminUser.lang === UserLangEnum.RU ? messageRu : messageEn;
+        const result = await this.sendMessage(message, adminUser.telegramId, options);
+
+        if (result && typeof result.message_id === 'number') {
+          deliveredCount += 1;
+        }
+      } catch (error) {
+        this.loggerService.error(this.TAG, `Ошибка отправки админского сообщения на telegramId ${telegramChatId}`, error);
       }
-
-      const message = adminUser.lang === UserLangEnum.RU ? messageRu : messageEn;
-
-      await this.sendMessage(message, adminUser.telegramId, options);
     }
+
+    return { deliveredCount };
   };
 
   /**
