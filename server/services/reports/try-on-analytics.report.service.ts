@@ -8,6 +8,7 @@ import { OrderPositionEntity } from '@server/db/entities/order.position.entity';
 import { AcquiringTransactionEntity } from '@server/db/entities/acquiring.transaction.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
+import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
 import { getPositionPrice } from '@/utilities/order/getOrderPrice';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
 import { AiTryOnLogStatusEnum } from '@server/types/ai/enums/ai-try-on-log-status.enum';
@@ -111,8 +112,8 @@ export class TryOnAnalyticsReportService extends BaseService {
       ]);
 
     if (!query.ignorePeriod && query.from && query.to) {
-      const from = moment(query.from).startOf('day').toISOString(true);
-      const to = moment(query.to).endOf('day').toISOString(true);
+      const from = getMoscowDayStartIso(query.from);
+      const to = getMoscowDayEndIso(query.to);
       builder.andWhere('"log"."created" BETWEEN :from AND :to', { from, to });
     }
 
@@ -288,7 +289,7 @@ export class TryOnAnalyticsReportService extends BaseService {
       statusCounts[log.status] = (statusCounts[log.status] || 0) + 1;
 
       Object.values(ChartPeriodEnum).forEach((period) => {
-        const formattedDate = moment(log.created).format(getDateFormat(period));
+        const formattedDate = formatMoscowTime(log.created, getDateFormat(period));
         if (!chartDataByPeriod[period][formattedDate]) {
           chartDataByPeriod[period][formattedDate] = {
             date: formattedDate,
@@ -539,8 +540,8 @@ export class TryOnAnalyticsReportService extends BaseService {
       .andWhere('"log"."user_id" IS NOT NULL');
 
     if (!query.ignorePeriod && query.from && query.to) {
-      const from = moment(query.from).startOf('day').toISOString(true);
-      const to = moment(query.to).endOf('day').toISOString(true);
+      const from = getMoscowDayStartIso(query.from);
+      const to = getMoscowDayEndIso(query.to);
       builder.andWhere('"log"."created" BETWEEN :from AND :to', { from, to });
     }
 

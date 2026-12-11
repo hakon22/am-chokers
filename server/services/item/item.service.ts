@@ -14,6 +14,7 @@ import { ItemTranslateEntity } from '@server/db/entities/item.translate.entity';
 import { DeferredPublicationEntity } from '@server/db/entities/deferred.publication.entity';
 import { ItemGroupEntity } from '@server/db/entities/item.group.entity';
 import { TranslationHelper } from '@server/utilities/translation.helper';
+import { getMoscowDayStart, getMoscowTomorrowStart } from '@server/utilities/moscow-time';
 import { UploadPathService } from '@server/services/storage/upload.path.service';
 import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues.service';
 import { DeferredPublicationService } from '@server/services/deferred-publication/deferred-publication.service';
@@ -1182,8 +1183,8 @@ export class ItemService extends TranslationHelper {
     if (_.isEmpty(ids)) {
       return { code: 1, affectedCount: 0 };
     }
-    const minDay = moment().add(1, 'day').startOf('day');
-    const chosen = moment(body.outStock as string | Date).startOf('day');
+    const minDay = getMoscowTomorrowStart();
+    const chosen = getMoscowDayStart(body.outStock as string | Date);
     if (!chosen.isValid() || chosen.isBefore(minDay)) {
       throw new Error(lang === UserLangEnum.RU
         ? 'Дата «Нет в наличии» должна быть не раньше завтрашнего дня.'

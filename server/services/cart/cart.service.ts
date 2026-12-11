@@ -1,6 +1,5 @@
 import { Singleton, Container } from 'typescript-ioc';
 import { Brackets, type EntityManager } from 'typeorm';
-import moment from 'moment';
 import _ from 'lodash';
 
 import { CartEntity } from '@server/db/entities/cart.entity';
@@ -8,6 +7,7 @@ import { BaseService } from '@server/services/app/base.service';
 import { YandexMetrikaOfflineConversionService } from '@server/services/integration/yandex-metrika-offline-conversion.service';
 import { UserRoleEnum } from '@server/types/user/enums/user.role.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
+import { getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
 import type { NullableParamsIdInterface, ParamsIdStringInterface } from '@server/types/params.id.interface';
 import type { CartQueryInterface } from '@server/types/cart/cart.query.interface';
 import type { CartOptionsInterface } from '@server/types/cart/cart.options.interface';
@@ -37,8 +37,8 @@ export class CartService extends BaseService {
 
     const builder = manager.createQueryBuilder(CartEntity, 'cart')
       .setParameters({
-        from: moment(query?.from).startOf('day').toISOString(true),
-        to: moment(query?.to).endOf('day').toISOString(true),
+        from: getMoscowDayStartIso(query?.from ?? new Date()),
+        to: getMoscowDayEndIso(query?.to ?? new Date()),
       })
       .select([
         'cart.id',

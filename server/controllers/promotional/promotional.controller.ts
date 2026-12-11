@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-import moment from 'moment';
 import { Container, Singleton } from 'typescript-ioc';
 
 import { PromotionalEntity } from '@server/db/entities/promotional.entity';
@@ -8,6 +7,7 @@ import { CartService } from '@server/services/cart/cart.service';
 import { newPromotionalValidation, queryActivatePromotionalParams } from '@/validations/validations';
 import { PromotionalService } from '@server/services/promotional/promotional.service';
 import { paramsIdSchema, queryPromotionalParams } from '@server/utilities/convertation.params';
+import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
 
 @Singleton
 export class PromotionalController extends BaseService {
@@ -41,7 +41,7 @@ export class PromotionalController extends BaseService {
         return;
       }
 
-      if (!moment().isBetween(moment(promotional.start), moment(promotional.end), 'day', '[]') || !promotional.active) {
+      if (!isMoscowCalendarDayBetween(promotional.start, promotional.end) || !promotional.active) {
         res.json({ code: 3 });
         return;
       }

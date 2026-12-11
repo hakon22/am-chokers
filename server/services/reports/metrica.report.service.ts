@@ -4,6 +4,7 @@ import moment from 'moment';
 import { YandexDirectStatisticsEntity } from '@server/db/entities/yandex.direct.statistics.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
+import { getMoscowDayEndIso, getMoscowDayStartIso, toMoscowTime } from '@server/utilities/moscow-time';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import type { DatePeriodQueryInterface } from '@server/types/reports/date-period-query.interface';
@@ -18,8 +19,8 @@ export class MetricaReportService extends BaseService {
 
     const builder = manager.createQueryBuilder(YandexDirectStatisticsEntity, 'statistics')
       .setParameters({
-        from: moment(query?.from).startOf('day').toISOString(true),
-        to: moment(query?.to).endOf('day').toISOString(true),
+        from: getMoscowDayStartIso(query?.from ?? new Date()),
+        to: getMoscowDayEndIso(query?.to ?? new Date()),
       })
       .select([
         'statistics.id',
@@ -80,7 +81,7 @@ export class MetricaReportService extends BaseService {
     };
 
     statistics.forEach(({ date, clicks, cost, failure, campaign }) => {
-      const dateObj = moment(date);
+      const dateObj = toMoscowTime(date);
 
       result.totalStats.totalClicks += clicks;
       result.totalStats.totalCost = +(result.totalStats.totalCost + cost).toFixed(2);

@@ -1,8 +1,8 @@
-import moment from 'moment';
 import { Container } from 'typescript-ioc';
 import 'dotenv/config';
 
-import { PromotionalEntity } from '@server/db/entities/promotional.entity'; 
+import { PromotionalEntity } from '@server/db/entities/promotional.entity';
+import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time'; 
 import { LoggerService } from '@server/services/app/logger.service';
 import { DatabaseService } from '@server/db/database.service';
 
@@ -21,15 +21,14 @@ class PromotionalStatusControlCron {
 
     this.loggerService.info(TAG, 'Процесс запущен');
 
-    const now = moment();
-
     const promotionals = await PromotionalEntity.find();
 
     const { plannedPromotionals, shownPromotionals } = promotionals.reduce((acc, promotional) => {
-      if (now.isBetween(moment(promotional.start), moment(promotional.end), 'day', '[]') && !promotional.active) {
+      const isActiveOnMoscowCalendar = isMoscowCalendarDayBetween(promotional.start, promotional.end);
+      if (isActiveOnMoscowCalendar && !promotional.active) {
         promotional.active = true;
         acc.plannedPromotionals.push(promotional);
-      } else if (!now.isBetween(moment(promotional.start), moment(promotional.end), 'day', '[]') && promotional.active) {
+      } else if (!isActiveOnMoscowCalendar && promotional.active) {
         promotional.active = false;
         acc.shownPromotionals.push(promotional);
       }

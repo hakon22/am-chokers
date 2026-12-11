@@ -6,8 +6,6 @@ services:
     volumes:
       - /srv/logs:/srv/logs
       - /var/www/amchokers.ru/public:/app/public
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     restart: "no"
     command: migration:run:prod
 
@@ -20,8 +18,6 @@ services:
     volumes:
       - /srv/logs:/srv/logs
       - /var/www/amchokers.ru/public:/app/public
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     restart: unless-stopped
     command: start:server:prod
     depends_on:
@@ -34,8 +30,6 @@ services:
     volumes:
       - /srv/logs:/srv/logs
       - /var/www/amchokers.ru/public:/app/public
-      - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     restart: unless-stopped
     command: start:sender:prod
     depends_on:

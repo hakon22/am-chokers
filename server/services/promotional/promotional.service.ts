@@ -1,5 +1,4 @@
 import { Singleton } from 'typescript-ioc';
-import moment from 'moment';
 
 import { PromotionalEntity } from '@server/db/entities/promotional.entity';
 import { OrderEntity } from '@server/db/entities/order.entity';
@@ -7,6 +6,7 @@ import { BaseService } from '@server/services/app/base.service';
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { TransactionStatusEnum } from '@server/types/acquiring/enums/transaction.status.enum';
+import { formatMoscowTime, getMoscowNow, isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
 import type { PromotionalQueryInterface } from '@server/types/promotional/promotional.query.interface';
 import type { PromotionalOptionsInterface } from '@server/types/promotional/promotional.options.interface';
 import type { ParamsIdInterface } from '@server/types/params.id.interface';
@@ -126,10 +126,12 @@ export class PromotionalService extends BaseService {
   public activated = async (params: ParamsIdInterface, lang: UserLangEnum, query?: PromotionalQueryInterface) => {
     const promotional = await this.findOne(params, lang, query);
 
-    if (!moment().isBetween(moment(promotional.start), moment(promotional.end), 'day', '[]')) {
+    if (!isMoscowCalendarDayBetween(promotional.start, promotional.end)) {
+      const currentDate = getMoscowNow().format(DateFormatEnum.DD_MM_YYYY);
+      const endDate = formatMoscowTime(promotional.end, DateFormatEnum.DD_MM_YYYY);
       throw new Error(lang === UserLangEnum.RU
-        ? `Промокод с №${promotional.id} нельзя активировать. Текущая дата: ${moment().format(DateFormatEnum.DD_MM_YYYY)}, дата завершения промокода: ${moment(promotional.end).format(DateFormatEnum.DD_MM_YYYY)}`
-        : `Promo code with №${promotional.id} cannot be activated. Current date: ${moment().format(DateFormatEnum.DD_MM_YYYY)}, promo code expiration date: ${moment(promotional.end).format(DateFormatEnum.DD_MM_YYYY)}`);
+        ? `Промокод с №${promotional.id} нельзя активировать. Текущая дата: ${currentDate}, дата завершения промокода: ${endDate}`
+        : `Promo code with №${promotional.id} cannot be activated. Current date: ${currentDate}, promo code expiration date: ${endDate}`);
     }
 
     await PromotionalEntity.update(promotional.id, { active: true });

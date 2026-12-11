@@ -1,5 +1,4 @@
 import { Container, Singleton } from 'typescript-ioc';
-import moment from 'moment';
 import _ from 'lodash';
 
 import { SiteSettingsService } from '@server/services/settings/site-settings.service';
@@ -21,6 +20,7 @@ import { getOrderStatusTranslate } from '@/utilities/order/getOrderStatusTransla
 import { routes } from '@/routes';
 import { getOrderPrice } from '@/utilities/order/getOrderPrice';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
+import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
 import type { PromotionalEntity } from '@server/db/entities/promotional.entity';
 import type { CartItemInterface } from '@/types/cart/Cart';
 import type { OrderQueryInterface } from '@server/types/order/order.query.interface';
@@ -206,7 +206,7 @@ export class OrderService extends BaseService {
         }
       }
 
-      if (!moment().isBetween(moment(validatedPromo.start), moment(validatedPromo.end), 'day', '[]') || !validatedPromo.active) {
+      if (!isMoscowCalendarDayBetween(validatedPromo.start, validatedPromo.end) || !validatedPromo.active) {
         throw new Error(user.lang === UserLangEnum.RU
           ? `Промокод "${promotional.name}" не активен или истёк`
           : `Promo code "${promotional.name}" is not active or has expired`);

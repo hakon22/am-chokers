@@ -5,6 +5,7 @@ import { Singleton } from 'typescript-ioc';
 import { OrderEntity } from '@server/db/entities/order.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
+import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
 import { getOrderPrice, getPositionPrice } from '@/utilities/order/getOrderPrice';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
 import { OrderStatusEnum } from '@server/types/order/enums/order.status.enum';
@@ -41,8 +42,8 @@ export class SalesReportService extends BaseService {
       .where('order.deleted IS NULL');
 
     if (!query.ignorePeriod && query.from && query.to) {
-      const from = moment(query.from).startOf('day').toISOString(true);
-      const to = moment(query.to).endOf('day').toISOString(true);
+      const from = getMoscowDayStartIso(query.from);
+      const to = getMoscowDayEndIso(query.to);
       builder.andWhere('order.created BETWEEN :from AND :to', { from, to });
     }
 
@@ -360,7 +361,7 @@ export class SalesReportService extends BaseService {
       });
 
       Object.values(ChartPeriodEnum).forEach((period) => {
-        const formattedDate = moment(order.created).format(getDateFormat(period));
+        const formattedDate = formatMoscowTime(order.created, getDateFormat(period));
         if (!chartDataByPeriod[period][formattedDate]) {
           chartDataByPeriod[period][formattedDate] = {
             date: formattedDate,

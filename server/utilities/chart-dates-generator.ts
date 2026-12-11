@@ -1,6 +1,7 @@
-import moment from 'moment';
+import type { DurationInputArg1, unitOfTime } from 'moment';
 
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
+import { getMoscowDayStart } from '@server/utilities/moscow-time';
 import type { DatePeriodQueryInterface } from '@server/types/reports/date-period-query.interface';
 
 export const getDateFormat = (group: ChartPeriodEnum): string => {
@@ -18,15 +19,15 @@ export const getDateFormat = (group: ChartPeriodEnum): string => {
 export const chartDatesGenerate = (period: DatePeriodQueryInterface, group: ChartPeriodEnum): string[] => {
   const dates: string[] = [];
 
-  let current = moment(period.from);
-  const end = moment(period.to);
+  let current = getMoscowDayStart(period.from ?? new Date());
+  const end = getMoscowDayStart(period.to ?? new Date());
 
 
   const format = getDateFormat(group);
 
 
-  let step: moment.DurationInputArg1;
-  let unit: moment.unitOfTime.DurationConstructor;
+  let step: DurationInputArg1;
+  let unit: unitOfTime.DurationConstructor;
 
   switch (group) {
   case ChartPeriodEnum.DAY:

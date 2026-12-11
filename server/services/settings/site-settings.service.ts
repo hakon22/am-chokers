@@ -7,6 +7,7 @@ import { BaseService } from '@server/services/app/base.service';
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { SiteSettingsKeyEnum } from '@server/types/site/site-settings-key.enum';
+import { getMoscowDayStart } from '@server/utilities/moscow-time';
 import type { SiteSettingsJsonValue } from '@server/types/site/site-settings-json-value.type';
 import type { PickupBlockedDateRangeInterface } from '@server/types/site/pickup-blocked-date-range.interface';
 import type { SiteVersion } from '@/types/SiteVersion';
@@ -170,10 +171,10 @@ export class SiteSettingsService extends BaseService {
     if (_.isEmpty(ranges)) {
       return;
     }
-    const day = moment(deliveryDateTime).startOf('day');
+    const day = getMoscowDayStart(deliveryDateTime);
     const isBlocked = ranges.some((range) => {
-      const start = moment(range.startDate, DateFormatEnum.YYYY_MM_DD, true).startOf('day');
-      const end = moment(range.endDate, DateFormatEnum.YYYY_MM_DD, true).startOf('day');
+      const start = getMoscowDayStart(range.startDate, DateFormatEnum.YYYY_MM_DD);
+      const end = getMoscowDayStart(range.endDate, DateFormatEnum.YYYY_MM_DD);
       if (!start.isValid() || !end.isValid()) {
         return false;
       }

@@ -1,10 +1,10 @@
 /* eslint-disable no-underscore-dangle */
 import axios, { type AxiosError, type AxiosInstance } from 'axios';
 import { Container, Singleton } from 'typescript-ioc';
-import moment from 'moment';
 import type { Request, Response } from 'express';
 
 import { BaseService } from '@server/services/app/base.service';
+import { getMoscowNow } from '@server/utilities/moscow-time';
 import { OrderService } from '@server/services/order/order.service';
 import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues.service';
 import { DeliveryCredentialsEntity } from '@server/db/entities/delivery.credentials.entity';
@@ -404,7 +404,7 @@ export class CDEKService extends BaseService {
         }],
         ...(order.delivery.countryCode !== 'RU'
           ? {
-            date_invoice: moment().format(DateFormatEnum.YYYY_MM_DD),
+            date_invoice: getMoscowNow().format(DateFormatEnum.YYYY_MM_DD),
             shipper_name: process.env.NEXT_PUBLIC_FIO_EN,
             shipper_address: process.env.SHIPPER_ADDRESS,
           }
