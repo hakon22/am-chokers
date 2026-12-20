@@ -3,11 +3,12 @@ import { useContext, useEffect, useEffectEvent, useRef, useState, type JSX } fro
 import { useRouter } from 'next/router';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
+import { CopyOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, type TableProps, Table, Popconfirm, Checkbox, Tag, DatePicker, InputNumber, type SelectProps, Spin, type FormInstance } from 'antd';
 import axios from 'axios';
 import momentGenerateConfig from 'rc-picker/lib/generate/moment';
 import moment, { type Moment } from 'moment';
-import { maxBy } from 'lodash';
+import { isEmpty, maxBy } from 'lodash';
 import type { TFunction } from 'i18next';
 import type { ValidationError } from 'yup';
 import type { LabeledValue } from 'antd/lib/select';
@@ -351,6 +352,7 @@ const EditableCell: React.FC<React.PropsWithChildren<EditableCellProps>> = ({
 
 const CreatePromotional = () => {
   const { t } = useTranslation('translation', { keyPrefix: 'pages.promotionalCodes' });
+  const { t: tBanner } = useTranslation('translation', { keyPrefix: 'modules.banner' });
   const { t: tToast } = useTranslation('translation', { keyPrefix: 'toast' });
   const { t: tValidation } = useTranslation('translation', { keyPrefix: 'validation' });
 
@@ -590,6 +592,19 @@ const CreatePromotional = () => {
     return result;
   };
 
+  /**
+   * Копирует строку промокода в буфер обмена
+   * @param promotionalName - значение промокода из строки таблицы
+   */
+  const handlePromotionalNameCopy = async (promotionalName: string) => {
+    try {
+      await navigator.clipboard.writeText(promotionalName);
+      toast(tBanner('copySuccess'), 'success');
+    } catch {
+      toast(tBanner('copyError'), 'error');
+    }
+  };
+
   const columns = [
     {
       title: t('columns.name'),
@@ -598,6 +613,19 @@ const CreatePromotional = () => {
       render: (_: any, record: PromotionalTableInterface) => (
         <div className="d-flex align-items-center gap-3">
           <span>{record.name}</span>
+          {!isEmpty(record.name) && (
+            <Button
+              type="text"
+              size="small"
+              icon={<CopyOutlined />}
+              title={t('copyPromocode')}
+              aria-label={t('copyPromocode')}
+              onClick={(event) => {
+                event.stopPropagation();
+                handlePromotionalNameCopy(record.name);
+              }}
+            />
+          )}
           {record.deleted
             ? <Tag color="volcano" variant="outlined">{t('deleted')}</Tag>
             : !record.active && moment(record.end).isBefore(moment(), 'day')

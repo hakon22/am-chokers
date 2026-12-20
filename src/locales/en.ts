@@ -492,6 +492,7 @@ export default {
         expired: 'Expired',
         notActive: 'Not active',
         back: 'Go back',
+        copyPromocode: 'Copy discount code',
       },
       composition: {
         title: 'Materials',

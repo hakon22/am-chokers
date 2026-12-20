@@ -492,6 +492,7 @@ export default {
         expired: 'Истёк',
         notActive: 'Не активен',
         back: 'Назад',
+        copyPromocode: 'Скопировать промокод',
       },
       composition: {
         title: 'Компоненты',
