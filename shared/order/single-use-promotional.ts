@@ -16,6 +16,8 @@ export type SingleUseOrderLifecycleStub = {
   promotionalId?: number | null;
   status: OrderStatusEnum;
   isPayment: boolean;
+  /** Одноразовость на момент оформления из снимка заказа */
+  promotionalSnapshotSingleUse?: boolean | null;
 };
 
 /** Оплаченный заказ для инвалидации других неоплаченных */
@@ -108,6 +110,15 @@ export const isSingleUsePromotionalConsumedForUser = (
 });
 
 /**
+ * Проверяет, нужно ли снимать промокод с неоплаченного заказа после оплаты одноразового кода
+ * @param promotionalSnapshotSingleUse - признак одноразовости из снимка на момент оформления
+ * @returns true, если снимок фиксирует одноразовый промокод
+ */
+export const isUnpaidOrderEligibleForSingleUsePromotionalInvalidation = (
+  promotionalSnapshotSingleUse?: boolean | null,
+): boolean => promotionalSnapshotSingleUse === true;
+
+/**
  * Возвращает неоплаченные заказы пользователя для снятия одноразового промокода
  * @param orders - все заказы для фильтрации
  * @param paidOrder - только что оплаченный заказ
@@ -137,6 +148,10 @@ export const getUnpaidOrdersToInvalidateSingleUsePromo = (
     }
 
     if (order.status !== OrderStatusEnum.NOT_PAID) {
+      return false;
+    }
+
+    if (!isUnpaidOrderEligibleForSingleUsePromotionalInvalidation(order.promotionalSnapshotSingleUse)) {
       return false;
     }
 

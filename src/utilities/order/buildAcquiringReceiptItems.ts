@@ -3,6 +3,10 @@ import type { IItemWithoutData } from '@a2seven/yoo-checkout';
 
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import {
+  getOrderPromotionalSnapshot,
+  getSnapshotDeliveryReceiptKopecks,
+} from '@/utilities/order/applyOrderPromotionalSnapshot';
+import {
   getOrderPrice,
   getPositionAmount,
   getPositionPrice,
@@ -22,8 +26,10 @@ export type AcquiringReceiptItemsResult = {
  * @returns строки чека и итоговая сумма с учётом коррекции копеек
  */
 export const buildAcquiringReceiptItems = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>): AcquiringReceiptItemsResult => {
+  const promotionalSnapshot = getOrderPromotionalSnapshot(order);
+  const promotionalBuyTwoGetOne = promotionalSnapshot?.buyTwoGetOne ?? order.promotional?.buyTwoGetOne;
   const amount = getOrderPrice(order);
-  const buyTwoGetOneAmountByPosition = order.promotional?.buyTwoGetOne ? getPositionAmount(order) : undefined;
+  const buyTwoGetOneAmountByPosition = promotionalBuyTwoGetOne ? getPositionAmount(order) : undefined;
 
   const orderPositions = [...order.positions];
 
@@ -46,10 +52,13 @@ export const buildAcquiringReceiptItems = (order: Omit<OrderInterface, 'error' |
   }
 
   const items = orderPositions.filter((position) => position.price).map((position) => {
+    const isSyntheticDeliveryLine = !position.item?.id && position.grade?.id === 0;
     let lineTotal: number;
-    if (buyTwoGetOneAmountByPosition && !_.isNil(position.id) && buyTwoGetOneAmountByPosition[position.id]) {
+    if (promotionalSnapshot && isSyntheticDeliveryLine) {
+      lineTotal = +(getSnapshotDeliveryReceiptKopecks(promotionalSnapshot) / 100).toFixed(2);
+    } else if (buyTwoGetOneAmountByPosition && !_.isNil(position.id) && buyTwoGetOneAmountByPosition[position.id]) {
       lineTotal = buyTwoGetOneAmountByPosition[position.id];
-    } else if (order.promotional?.buyTwoGetOne) {
+    } else if (promotionalBuyTwoGetOne) {
       lineTotal = getPositionPrice(position);
     } else {
       lineTotal = getPositionPriceAfterPromotional(position, order);

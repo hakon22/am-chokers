@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildOrderPromotionalSnapshot } from '@/utilities/order/buildOrderPromotionalSnapshot';
 import { buildAcquiringReceiptItems } from '@/utilities/order/buildAcquiringReceiptItems';
 import { getOrderPrice } from '@/utilities/order/getOrderPrice';
+import { moneyToKopecks } from '@/utilities/order/resolveCheckoutSettlement';
 import { makeOrder, makePosition, makePromotional } from '@tests/order/getOrderPrice.fixtures';
 
 describe('checkoutVerifiedPromotionalPayment', () => {
@@ -18,10 +20,22 @@ describe('checkoutVerifiedPromotionalPayment', () => {
       discountPercent: 10,
     });
 
-    const orderWithVerifiedPromo = makeOrder({
+    const expectedTotals = {
+      goodsKopecks: moneyToKopecks(1900),
+      deliveryKopecks: 0,
+      payableKopecks: moneyToKopecks(1900),
+    };
+    const promotionalSnapshot = buildOrderPromotionalSnapshot(
+      verifiedPromotional,
+      positions,
+      0,
+      expectedTotals,
+    );
+    const orderWithSnapshot = makeOrder({
       positions,
       deliveryPrice: 0,
-      promotional: verifiedPromotional,
+      promotional: staleReloadedPromotional,
+      promotionalSnapshot,
     });
     const orderWithReloadedPromo = makeOrder({
       positions,
@@ -29,8 +43,8 @@ describe('checkoutVerifiedPromotionalPayment', () => {
       promotional: staleReloadedPromotional,
     });
 
-    expect(getOrderPrice(orderWithVerifiedPromo)).toBe(1900);
+    expect(getOrderPrice(orderWithSnapshot)).toBe(1900);
     expect(getOrderPrice(orderWithReloadedPromo)).toBe(1800);
-    expect(buildAcquiringReceiptItems(orderWithVerifiedPromo).amount).toBe(1900);
+    expect(buildAcquiringReceiptItems(orderWithSnapshot).amount).toBe(1900);
   });
 });

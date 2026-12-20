@@ -13,6 +13,7 @@ import { AcquiringTransactionEntity } from '@server/db/entities/acquiring.transa
 import { AcquiringCredentialsEntity } from '@server/db/entities/acquiring.credentials.entity';
 import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues.service';
 import { getOrderPrice, getOrderUnitAmounts } from '@/utilities/order/getOrderPrice';
+import { getOrderPromotionalSnapshot } from '@/utilities/order/applyOrderPromotionalSnapshot';
 import { buildAcquiringReceiptItems } from '@/utilities/order/buildAcquiringReceiptItems';
 import { routes } from '@/routes';
 import { ItemEntity } from '@server/db/entities/item.entity';
@@ -329,10 +330,15 @@ export class AcquiringService extends BaseService {
     await AcquiringTransactionEntity.update(transaction.id, { status: TransactionStatusEnum.PAID });
     await OrderEntity.update(order.id, { status: OrderStatusEnum.NEW });
 
-    if (order.promotional?.singleUse) {
+    const promotionalSnapshot = getOrderPromotionalSnapshot(order);
+    const promotionalSingleUse = promotionalSnapshot?.singleUse ?? order.promotional?.singleUse;
+    if (promotionalSingleUse && order.promotional) {
       await this.singleUsePromotionalOrderService.invalidateOnUnpaidOrders(
         order.user.id,
-        order.promotional,
+        {
+          id: order.promotional.id,
+          singleUse: promotionalSingleUse,
+        },
         order.id,
       );
     }

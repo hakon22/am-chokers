@@ -119,6 +119,7 @@ export class UserService extends BaseService {
           'orders.created',
           'orders.status',
           'orders.deliveryPrice',
+          'orders.promotionalSnapshot',
         ])
         .leftJoin('orders.transactions', 'transactions')
         .addSelect([

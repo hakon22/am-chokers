@@ -6,6 +6,7 @@ import { OrderEntity } from '@server/db/entities/order.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
 import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
+import { resolveOrderPromotionalDisplayName } from '@/utilities/order/applyOrderPromotionalSnapshot';
 import { getOrderPrice, getPositionPrice } from '@/utilities/order/getOrderPrice';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
 import { OrderStatusEnum } from '@server/types/order/enums/order.status.enum';
@@ -71,6 +72,7 @@ export class SalesReportService extends BaseService {
         'order.status',
         'order.deliveryPrice',
         'order.deleted',
+        'order.promotionalSnapshot',
       ])
       .leftJoin('order.positions', 'positions')
       .addSelect([
@@ -291,10 +293,11 @@ export class SalesReportService extends BaseService {
       if (!_.isNil(order.promotional?.id)) {
         promoOrdersCount += 1;
         const { promotional } = order;
+        const promotionalDisplayName = resolveOrderPromotionalDisplayName(orderAsInterface) ?? promotional.name;
         if (!topPromosMap[promotional.id]) {
           topPromosMap[promotional.id] = {
             promotionalId: promotional.id,
-            name: promotional.name,
+            name: promotionalDisplayName,
             ordersCount: 0,
             revenue: 0,
           };

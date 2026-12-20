@@ -1,8 +1,52 @@
 import _ from 'lodash';
 
+import {
+  getOrderPromotionalSnapshot,
+  getSnapshotDeliveryReceiptKopecks,
+} from '@/utilities/order/applyOrderPromotionalSnapshot';
 import type { OrderInterface } from '@/types/order/Order';
 import type { OrderPositionInterface } from '@/types/order/OrderPosition';
 import type { PromotionalInterface } from '@/types/promotional/PromotionalInterface';
+import type { OrderPromotionalSnapshotInterface } from '@shared/order/order-promotional-snapshot.interface';
+
+type OrderForPriceCalculation = Omit<OrderInterface, 'error' | 'loadingStatus'>;
+
+/**
+ * Возвращает снимок промокода, если заказ должен считаться по зафиксированным суммам
+ * @param order - заказ
+ * @returns снимок или undefined
+ */
+const getFixedPromotionalSnapshot = (
+  order: OrderForPriceCalculation,
+): OrderPromotionalSnapshotInterface | undefined => getOrderPromotionalSnapshot(order);
+
+/**
+ * Переводит копейки снимка в рубли
+ * @param kopecks - сумма в копейках
+ * @returns сумма в рублях
+ */
+const kopecksToRubles = (kopecks: number): number => +(kopecks / 100).toFixed(2);
+
+/**
+ * Проверяет, является ли позиция служебной строкой доставки для чека
+ * @param position - позиция заказа
+ * @returns true для фиктивной строки доставки
+ */
+const isSyntheticReceiptDeliveryPosition = (position: OrderPositionInterface): boolean => (
+  position.id === 0 || (_.isNil(position.item?.id) && position.grade?.id === 0)
+);
+
+/**
+ * Формирует суммы строк из снимка по id позиций
+ * @param snapshot - снимок промокода
+ * @returns суммы строк в рублях по id позиции
+ */
+const getSnapshotPositionAmountMap = (
+  snapshot: OrderPromotionalSnapshotInterface,
+): Record<number, number> => snapshot.positionAmounts.reduce((accumulator, positionAmount) => {
+  accumulator[positionAmount.orderPositionId] = kopecksToRubles(positionAmount.lineAmountKopecks);
+  return accumulator;
+}, {} as Record<number, number>);
 
 const BUY_TWO_GET_ONE_GIFT_UNIT_PRICE_RUB = 1;
 
@@ -298,7 +342,12 @@ export const getPositionPriceWithDiscount = (position: OrderPositionInterface, p
   return +(price - discount).toFixed(2);
 };
 
-export const getOrderDiscount = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>) => {
+export const getOrderDiscount = (order: OrderForPriceCalculation) => {
+  const fixedSnapshot = getFixedPromotionalSnapshot(order);
+  if (fixedSnapshot) {
+    return kopecksToRubles(fixedSnapshot.discountKopecks);
+  }
+
   const promotional = order.promotional;
   if (promotional?.buyTwoGetOne) {
     const { eligibleFullTotal, eligiblePaidTotal } = computeBuyTwoGetOneBreakdown(order.positions, promotional);
@@ -322,7 +371,12 @@ export const getOrderDiscount = (order: Omit<OrderInterface, 'error' | 'loadingS
   return +orderDiscount.toFixed(2);
 };
 
-export const getOrderPrice = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>) => {
+export const getOrderPrice = (order: OrderForPriceCalculation) => {
+  const fixedSnapshot = getFixedPromotionalSnapshot(order);
+  if (fixedSnapshot) {
+    return kopecksToRubles(fixedSnapshot.payableKopecks);
+  }
+
   const promotional = order.promotional;
   if (promotional?.buyTwoGetOne) {
     const restrictedItemIds = getBuyTwoGetOneRestrictedItemIds(promotional);
@@ -344,7 +398,12 @@ export const getOrderPrice = (order: Omit<OrderInterface, 'error' | 'loadingStat
   return Math.max(0, +(totalPrice - discount).toFixed(2));
 };
 
-export const getPositionAmount = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>) => {
+export const getPositionAmount = (order: OrderForPriceCalculation) => {
+  const fixedSnapshot = getFixedPromotionalSnapshot(order);
+  if (fixedSnapshot) {
+    return getSnapshotPositionAmountMap(fixedSnapshot);
+  }
+
   const promotional = order.promotional;
   if (promotional?.buyTwoGetOne) {
     const restrictedItemIds = getBuyTwoGetOneRestrictedItemIds(promotional);
@@ -374,7 +433,38 @@ export const getPositionAmount = (order: Omit<OrderInterface, 'error' | 'loading
  * @param order - заказ, для которого нужен поштучный расчёт
  * @returns список сумм по единицам с индексом исходной позиции
  */
-export const getOrderUnitAmounts = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>): OrderUnitAmountInterface[] => {
+export const getOrderUnitAmounts = (order: OrderForPriceCalculation): OrderUnitAmountInterface[] => {
+  const fixedSnapshot = getFixedPromotionalSnapshot(order);
+  if (fixedSnapshot) {
+    const deliveryReceiptKopecks = getSnapshotDeliveryReceiptKopecks(fixedSnapshot);
+
+    return order.positions.flatMap((position, positionIndex) => {
+      if (isSyntheticReceiptDeliveryPosition(position)) {
+        if (deliveryReceiptKopecks > 0) {
+          return [{
+            positionIndex,
+            amount: kopecksToRubles(deliveryReceiptKopecks),
+          }];
+        }
+
+        return [];
+      }
+
+      const positionSnapshot = fixedSnapshot.positionAmounts.find(
+        (positionAmount) => positionAmount.orderPositionId === position.id,
+      );
+
+      if (!positionSnapshot) {
+        return [];
+      }
+
+      return positionSnapshot.unitAmountsKopecks.map((unitAmountKopecks) => ({
+        positionIndex,
+        amount: kopecksToRubles(unitAmountKopecks),
+      }));
+    });
+  }
+
   const promotional = order.promotional;
   if (promotional?.buyTwoGetOne) {
     const restrictedItemIds = getBuyTwoGetOneRestrictedItemIds(promotional);

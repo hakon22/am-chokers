@@ -49,7 +49,7 @@ describe('singleUse lifecycle predicates', () => {
   it('Q4: paid + unpaid — consumed and unpaid listed for invalidation', () => {
     const orders = [
       makeLifecycleOrder({ id: 1, userId: 10, isPayment: true, status: OrderStatusEnum.NEW }),
-      makeLifecycleOrder({ id: 2, userId: 10 }),
+      makeLifecycleOrder({ id: 2, userId: 10, promotionalSnapshotSingleUse: true }),
     ];
 
     expect(isSingleUsePromotionalConsumedForUser(orders, 10, promoId)).toBe(true);
@@ -84,7 +84,7 @@ describe('singleUse lifecycle predicates', () => {
   it('Q7: only NOT_PAID orders are invalidated', () => {
     const orders = [
       makeLifecycleOrder({ id: 1, userId: 10, isPayment: true, status: OrderStatusEnum.NEW }),
-      makeLifecycleOrder({ id: 2, userId: 10 }),
+      makeLifecycleOrder({ id: 2, userId: 10, promotionalSnapshotSingleUse: true }),
       makeLifecycleOrder({ id: 3, userId: 10, status: OrderStatusEnum.CANCELED }),
     ];
 
@@ -93,6 +93,26 @@ describe('singleUse lifecycle predicates', () => {
       userId: 10,
       promotional: { id: promoId, singleUse: true },
     }).map(({ id }) => id)).toEqual([2]);
+  });
+
+  it('Q8: unpaid order with reusable snapshot is not invalidated after single-use payment', () => {
+    const orders = [
+      makeLifecycleOrder({
+        id: 1,
+        userId: 10,
+        isPayment: true,
+        status: OrderStatusEnum.NEW,
+        promotionalSnapshotSingleUse: true,
+      }),
+      makeLifecycleOrder({ id: 2, userId: 10, promotionalSnapshotSingleUse: false }),
+      makeLifecycleOrder({ id: 3, userId: 10 }),
+    ];
+
+    expect(getUnpaidOrdersToInvalidateSingleUsePromo(orders, {
+      id: 1,
+      userId: 10,
+      promotional: { id: promoId, singleUse: true },
+    }).map(({ id }) => id)).toEqual([]);
   });
 });
 

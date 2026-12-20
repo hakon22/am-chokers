@@ -11,6 +11,7 @@ import { getAcquiringReceiptTotal } from '@/utilities/order/buildAcquiringReceip
 import type { OrderInterface } from '@/types/order/Order';
 import type { OrderPositionInterface } from '@/types/order/OrderPosition';
 import type { PromotionalInterface } from '@/types/promotional/PromotionalInterface';
+import type { OrderPromotionalSnapshotInterface } from '@shared/order/order-promotional-snapshot.interface';
 
 type MakePositionParams = {
   id: number;
@@ -37,6 +38,7 @@ type MakeOrderParams = {
   positions: OrderPositionInterface[];
   deliveryPrice?: number;
   promotional?: PromotionalInterface;
+  promotionalSnapshot?: OrderPromotionalSnapshotInterface;
 };
 
 /**
@@ -93,10 +95,12 @@ export const makeOrder = ({
   positions,
   deliveryPrice = 0,
   promotional,
+  promotionalSnapshot,
 }: MakeOrderParams): Omit<OrderInterface, 'error' | 'loadingStatus'> => ({
   positions,
   deliveryPrice,
   promotional,
+  promotionalSnapshot: promotionalSnapshot ?? null,
 } as Omit<OrderInterface, 'error' | 'loadingStatus'>);
 
 /**

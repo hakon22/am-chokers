@@ -17,6 +17,7 @@ import { PromotionalEntity } from '@server/db/entities/promotional.entity';
 import { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
 import { DeliveryEntity } from '@server/db/entities/delivery.entity';
 import { AcquiringTransactionEntity } from '@server/db/entities/acquiring.transaction.entity';
+import type { OrderPromotionalSnapshotInterface } from '@shared/order/order-promotional-snapshot.interface';
 
 /** Заказ */
 @Entity({
@@ -81,6 +82,13 @@ export class OrderEntity extends BaseEntity {
     name: 'promotional_id',
   })
   public promotional?: PromotionalEntity;
+
+  /** Зафиксированные условия и суммы промокода на момент оформления */
+  @Column('jsonb', {
+    name: 'promotional_snapshot',
+    nullable: true,
+  })
+  public promotionalSnapshot: OrderPromotionalSnapshotInterface | null;
 
   /** Источник скидки, которая действует в заказе */
   @Column({

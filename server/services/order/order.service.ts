@@ -27,6 +27,8 @@ import { buildCheckoutPublicPositions } from '@/utilities/order/checkoutPublicPo
 import { projectOrderForCheckoutResponse } from '@/utilities/order/projectOrderForCheckoutResponse';
 import { projectCheckoutPublicPromotional } from '@/utilities/promotional/projectCheckoutPublicPromotional';
 import { hasCheckoutPromotionalRequest, requiresStrictPromotionalValidation } from '@/utilities/order/requiresStrictPromotionalValidation';
+import { buildOrderPromotionalSnapshot } from '@/utilities/order/buildOrderPromotionalSnapshot';
+import { mergeOrderPromotionalFromSnapshot } from '@/utilities/order/applyOrderPromotionalSnapshot';
 import { resolveCheckoutSettlement, type CheckoutExpectedTotalsInterface } from '@/utilities/order/resolveCheckoutSettlement';
 import { CheckoutRecalculationReasonEnum } from '@server/types/order/enums/checkout.recalculation.reason.enum';
 import { CreateOrderCheckoutTransactionOutcomeEnum } from '@server/types/order/enums/create-order.checkout.transaction.outcome.enum';
@@ -98,6 +100,7 @@ export class OrderService extends BaseService {
           'order.comment',
           'order.receiptId',
           'order.discountSource',
+          'order.promotionalSnapshot',
         ])
         .leftJoin('order.user', 'user')
         .addSelect([
@@ -188,13 +191,14 @@ export class OrderService extends BaseService {
         : `Order with number #${params.id} does not exist.`);
     }
 
-    return order;
+    return mergeOrderPromotionalFromSnapshot(order);
   };
 
   public getUserOrders = async (query?: OrderQueryInterface, options?: OrderOptionsInterface) => {
     const builder = this.createQueryBuilder(query, options);
 
-    return builder.getMany();
+    const orders = await builder.getMany();
+    return orders.map(mergeOrderPromotionalFromSnapshot);
   };
 
   public getAllOrders = async (query: FetchOrdersInterface): Promise<[OrderEntity[], number]> => {
@@ -207,7 +211,7 @@ export class OrderService extends BaseService {
     if (ids.length) {
       const builder = this.createQueryBuilder({}, { ...(query?.withDeleted ? { withDeleted: true } : {}), ids: ids.map(({ id }) => id) });
   
-      orders = await builder.getMany();
+      orders = (await builder.getMany()).map(mergeOrderPromotionalFromSnapshot);
     }
   
     return [orders, count];
@@ -418,6 +422,18 @@ export class OrderService extends BaseService {
         })),
       );
       await this.cartService.deleteMany(null, cartIds, { manager });
+      const promotionalSnapshot = !applyKitDiscount && checkoutPromo
+        ? buildOrderPromotionalSnapshot(
+          checkoutPromo as PromotionalInterface,
+          positions as OrderPositionInterface[],
+          resolvedDelivery.price,
+          {
+            goodsKopecks: settlement.goodsKopecks,
+            deliveryKopecks: settlement.deliveryKopecks,
+            payableKopecks: settlement.payableKopecks,
+          },
+        )
+        : null;
       const created = await orderRepo.save({
         status: OrderStatusEnum.NOT_PAID,
         user: { id: finalOrderUserId },
@@ -425,6 +441,7 @@ export class OrderService extends BaseService {
         quotedDeliveryPrice: resolvedDelivery.quotedPrice ?? null,
         positions,
         promotional: applyKitDiscount ? null : checkoutPromo ?? null,
+        promotionalSnapshot,
         discountSource: storedDiscountSource,
         comment,
         yclid: yclid || null,
