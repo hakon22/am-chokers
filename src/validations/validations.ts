@@ -5,6 +5,7 @@ import _ from 'lodash';
 
 import i18n from '@/locales';
 import { OrderStatusEnum } from '@server/types/order/enums/order.status.enum';
+import { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
 import { booleanSchema } from '@server/utilities/convertation.params';
 import { DeliveryTypeEnum } from '@server/types/delivery/enums/delivery.type.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
@@ -350,6 +351,7 @@ const newOrderPositionSchema = yup.object().shape({
     tariffDescription: yup.string().optional(),
     deliveryFrom: yup.string().optional(),
     deliveryTo: yup.string().optional(),
+    quotedPrice: numberSchema.min(0).optional(),
     deliveryDateTime: yup.string().nullable().optional().when('type', {
       is: DeliveryTypeEnum.PICKUP,
       then: (schema) => schema.required(t('validation.required')).test('not-in-past', t('validation.dateNotInPast'), (value) => (value ? moment(value).isSameOrAfter(moment()) : false)),
@@ -363,6 +365,15 @@ const newOrderPositionSchema = yup.object().shape({
     lang: yup.string().oneOf(Object.values(UserLangEnum)),
   }),
   comment: yup.string().optional(),
+  promotional: yup.object().shape({
+    id: yup.number(),
+  }).optional(),
+  discountSource: yup.string().oneOf(Object.values(OrderDiscountSourceEnum)).optional(),
+  expectedTotals: yup.object().shape({
+    payableKopecks: yup.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+    goodsKopecks: yup.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+    deliveryKopecks: yup.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+  }).optional().default(undefined),
 });
 
 const orderChangeStatusSchema = yup.object().shape({
@@ -451,6 +462,26 @@ export const discountAndDiscountPercentSchema = yup.object().shape({
     }),
 });
 
+const kitTargetSchema = yup.object({
+  itemId: yup.number().nullable(),
+  groupId: yup.number().nullable(),
+}).test('one-reference', () => t('validation.required'), (value) => {
+  const hasItem = !_.isNil(value?.itemId);
+  const hasGroup = !_.isNil(value?.groupId);
+
+  return hasItem !== hasGroup;
+});
+
+const newKitSchema = yup.object().shape({
+  name: stringSchema,
+  discountPercent: yup.number().integer().min(1).max(99).required(),
+  oneSetCoversGroup: yup.boolean().required(),
+  oneDiscountedUnitPerSet: yup.boolean().required(),
+  active: yup.boolean().required(),
+  discountTargets: yup.array().of(kitTargetSchema).min(1).required(),
+  includeTargets: yup.array().of(kitTargetSchema).min(1).required(),
+});
+
 const newPromotionalSchema = yup.object().shape({
   name: stringSchema,
   description: stringSchema,
@@ -521,6 +552,7 @@ export const newOrderPositionValidation = validate(newOrderPositionSchema);
 export const newCommentValidation = validate(newCommentSchema);
 export const newGradeValidation = validate(newGradeSchema);
 export const newPromotionalValidation = validate(newPromotionalSchema);
+export const newKitValidation = validate(newKitSchema);
 export const discountAndDiscountPercentValidation = validate(discountAndDiscountPercentSchema);
 export const orderChangeStatusValidation = validate(orderChangeStatusSchema);
 export const newCompositionValidation = validate(newCompositionSchema);

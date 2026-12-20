@@ -15,7 +15,9 @@ export interface ItemQueryInterface extends Partial<PaginationQueryInterface> {
   /** Код группы товара */
   groupCode?: string;
   /** `id` групп */
-  groupIds?: number[],
+  groupIds?: number[];
+  /** `id` товаров */
+  itemIds?: number[];
   /** `id` коллекций */
   collectionIds?: number[],
   /** `id` компонетов */

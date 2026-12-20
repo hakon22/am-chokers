@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRouter } from 'next/navigation';
 import { Form, Input, Rate, Tooltip, type UploadFile } from 'antd';
@@ -6,6 +6,7 @@ import { ArrowLeftOutlined, CopyOutlined } from '@ant-design/icons';
 import Link from 'next/link';
 import moment from 'moment';
 import cn from 'classnames';
+import { isEmpty, isNil } from 'lodash';
 
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
 import { useAppDispatch, useAppSelector } from '@/hooks/reduxHooks';
@@ -32,10 +33,17 @@ import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { OrderStatusEnum } from '@server/types/order/enums/order.status.enum';
 import styles from '@/themes/v2/components/profile/V2Order.module.scss';
 import { V2Image } from '@/themes/v2/components/V2Image';
+import { V2KitDiscountCaption } from '@/themes/v2/components/cart/V2KitDiscountCaption';
 import { V2OrderAdminActions } from '@/themes/v2/components/profile/V2OrderAdminActions';
+import {
+  buildOrderKitSections,
+  resolveOrderKitSectionDiscountPercent,
+  summarizePositionKitDiscountCaptions,
+} from '@/utilities/order/kitDisplayGrouping';
 import type { GradeFormInterface } from '@/types/order/Grade';
 import type { ItemInterface } from '@/types/item/Item';
 import type { OrderInterface } from '@/types/order/Order';
+import type { OrderPositionInterface } from '@/types/order/OrderPosition';
 
 const isVideo = (src: string) => src.endsWith('.mp4');
 
@@ -47,6 +55,7 @@ export const V2Order = ({ orderId, order: orderParams, onAdminOrderUpdated }: {
   const { t } = useTranslation('translation', { keyPrefix: 'pages.profile.orders.order' });
   const { t: tOrders } = useTranslation('translation', { keyPrefix: 'pages.profile.orders' });
   const { t: tCart } = useTranslation('translation', { keyPrefix: 'pages.cart' });
+  const { t: tCardItem } = useTranslation('translation', { keyPrefix: 'modules.cardItem' });
   const { t: tPromo } = useTranslation('translation', { keyPrefix: 'pages.promotionalCodes' });
   const { t: tToast } = useTranslation('translation', { keyPrefix: 'toast' });
 
@@ -75,6 +84,10 @@ export const V2Order = ({ orderId, order: orderParams, onAdminOrderUpdated }: {
   const lang = useUserLang();
   const { loadingStatus } = useAppSelector((state) => state.order);
   const order = useAppSelector((state) => orderParams || selectors.selectById(state, orderId));
+  const orderKitSections = useMemo(
+    () => (order ? buildOrderKitSections(order.positions) : []),
+    [order],
+  );
 
   const handlePhoneCopy = (o: OrderInterface) => {
     setIsAnimating(o.id);
@@ -146,6 +159,117 @@ export const V2Order = ({ orderId, order: orderParams, onAdminOrderUpdated }: {
 
   if (!order) return <Spinner isLoaded={isLoaded} />;
 
+  /**
+   * Рисует одну строку товара в карточке заказа (с возможными долями по количеству)
+   * @param positions - группа позиций с одним товаром
+   * @param options - ключ React и оформление внутри блока комплекта
+   * @returns разметка строки заказа
+   */
+  const renderOrderPositionGroup = (
+    positions: OrderPositionInterface[],
+    options: { inKitBlock: boolean; kitBlockKitName?: string; reactKey: string; },
+  ) => {
+    const { inKitBlock, kitBlockKitName, reactKey } = options;
+    const position = positions[0];
+    const count = positions.reduce((sum, itemPosition) => sum + itemPosition.count, 0);
+    const amount = positions.reduce((sum, itemPosition) => sum + (itemPosition.price - itemPosition.discountPrice) * itemPosition.count, 0);
+    const kitDiscountCaptions = summarizePositionKitDiscountCaptions(positions);
+    const kitDiscountedUnitCount = kitDiscountCaptions.reduce((sum, caption) => sum + caption.count, 0);
+    const regularPriceUnitCount = count - kitDiscountedUnitCount;
+    const showRegularPriceCaption = regularPriceUnitCount > 0 && !isEmpty(kitDiscountCaptions);
+    const showKitIncludeCaption = inKitBlock && kitBlockKitName && isEmpty(kitDiscountCaptions);
+    const ratePosition = positions.find((itemPosition) => !itemPosition.grade) ?? position;
+    const name = position.item.translations.find((translation) => translation.lang === lang)?.name ?? '';
+    const cover = sortItemImagesByOrder(position.item.images)[0]?.src ?? '';
+    const isRating = !orderParams && !positions.some((itemPosition) => itemPosition.grade) && order.status === OrderStatusEnum.COMPLETED;
+    const isGrading = positions.some((itemPosition) => grade.position?.id === itemPosition.id);
+
+    return (
+      <div key={reactKey} className={cn(styles.item, { [styles.itemInKitBlock]: inKitBlock })}>
+        <Link href={getHref(position.item)} className={styles.itemImg}>
+          {cover && (isVideo(cover)
+            ? <video src={cover} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            : <V2Image src={cover} alt={name} fill unoptimized style={{ objectFit: 'cover' }} />
+          )}
+        </Link>
+
+        <div className={styles.itemBody}>
+          <span className={styles.itemEyebrow}>
+            {position.item.group?.translations?.find((translation) => translation.lang === lang)?.name ?? ''}
+          </span>
+          <Link href={getHref(position.item)} className={styles.itemName}>{name}</Link>
+          <span className={styles.itemCountPrice}>
+            {t('countPrice', { count, price: amount })}
+          </span>
+          {kitDiscountCaptions.map((caption) => (
+            <V2KitDiscountCaption
+              key={`${caption.kitName}-${caption.kitDiscountPercent}`}
+              unitCount={caption.count}
+              lineCount={count}
+              kitName={caption.kitName}
+              kitDiscountPercent={caption.kitDiscountPercent}
+            />
+          ))}
+          {showRegularPriceCaption ? (
+            <span className={styles.kitCaption}>{tCart('kitPartRegular', { count: regularPriceUnitCount })}</span>
+          ) : null}
+          {showKitIncludeCaption && (
+            <span className={styles.kitCaption}>{tCart('kitIncludeInSet', { name: kitBlockKitName })}</span>
+          )}
+
+          {isRating && (
+            <div className={styles.itemActions}>
+              {isGrading
+                ? <button className={styles.btnRate} type="button" onClick={clearGradeForm}>{t('cancel')}</button>
+                : <button className={styles.btnRate} type="button" onClick={() => setGrade({ ...newGrade, position: { id: ratePosition.id } })}>{t('rateItem')}</button>
+              }
+            </div>
+          )}
+
+        </div>
+
+        {isGrading && (
+          <Form name="createGrade" initialValues={grade} onFinish={onFinish} form={form} className={styles.gradeFormRow}>
+            <div className={styles.gradeForm} ref={gradeFormRef}>
+              <div>
+                <label className={styles.gradeLabel}>{t('rate')}</label>
+                <Form.Item name="grade" rules={[newGradeValidation]} style={{ marginBottom: 0 }}>
+                  <Rate value={grade.grade} onChange={setRate} />
+                </Form.Item>
+              </div>
+              <Form.Item name={['comment', 'text']} rules={[newGradeValidation]} style={{ marginBottom: 0 }}>
+                <Input.TextArea
+                  ref={inputRef}
+                  rows={3}
+                  placeholder={t('enterComment')}
+                  style={{ borderRadius: 10 }}
+                />
+              </Form.Item>
+              <div className={styles.gradeUploadWrap}>
+                <UploadImage
+                  crop
+                  preview
+                  uploadButtonClassName={styles.gradeUploadTrigger}
+                  filelist={fileList}
+                  setFileList={setFileList}
+                  previewImage={previewImage}
+                  previewOpen={previewOpen}
+                  setCommentImages={setCommentImages}
+                  setPreviewImage={setPreviewImage}
+                  setPreviewOpen={setPreviewOpen}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+                <button className={styles.gradeSubmit} type="submit">{t('rateSubmit')}</button>
+                <button className={styles.gradeCancel} type="button" onClick={clearGradeForm}>{t('cancel')}</button>
+              </div>
+            </div>
+          </Form>
+        )}
+      </div>
+    );
+  };
+
   const backRoute = orderParams
     ? (telegramOrderRoutes?.adminOrdersListPath ?? routes.page.admin.allOrders)
     : (telegramOrderRoutes?.userOrdersListPath ?? routes.page.profile.orderHistory);
@@ -208,82 +332,34 @@ export const V2Order = ({ orderId, order: orderParams, onAdminOrderUpdated }: {
         <div className={styles.itemsCard}>
           <h3 className={styles.sectionTitle}>Товары</h3>
 
-          {order.positions.map((position) => {
-            const name = position.item.translations.find((translation) => translation.lang === lang)?.name ?? '';
-            const cover = sortItemImagesByOrder(position.item.images)[0]?.src ?? '';
-            const isRating = !orderParams && !position.grade && order.status === OrderStatusEnum.COMPLETED;
-            const isGrading = grade.position?.id === position.id;
+          {orderKitSections.map((section) => {
+            if (section.kind === 'kit') {
+              const kitDiscountPercent = resolveOrderKitSectionDiscountPercent(section.positionGroups);
 
-            return (
-              <div key={position.id} className={styles.item}>
-                <Link href={getHref(position.item)} className={styles.itemImg}>
-                  {cover && (isVideo(cover)
-                    ? <video src={cover} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    : <V2Image src={cover} alt={name} fill unoptimized style={{ objectFit: 'cover' }} />
-                  )}
-                </Link>
-
-                <div className={styles.itemBody}>
-                  <span className={styles.itemEyebrow}>
-                    {position.item.group?.translations?.find((translation) => translation.lang === lang)?.name ?? ''}
-                  </span>
-                  <Link href={getHref(position.item)} className={styles.itemName}>{name}</Link>
-                  <span className={styles.itemCountPrice}>
-                    {t('countPrice', { count: position.count, price: (position.price - position.discountPrice) * position.count })}
-                  </span>
-
-                  {isRating && (
-                    <div className={styles.itemActions}>
-                      {isGrading
-                        ? <button className={styles.btnRate} type="button" onClick={clearGradeForm}>{t('cancel')}</button>
-                        : <button className={styles.btnRate} type="button" onClick={() => setGrade({ ...newGrade, position: { id: position.id } })}>{t('rateItem')}</button>
-                      }
+              return (
+                <div key={`kit-${section.kitName}`} className={styles.kitBlock}>
+                  <div className={styles.kitBlockHead}>
+                    <div className={styles.kitBlockHeadMain}>
+                      <span className={styles.kitBlockBenefit}>{tCardItem('kitOfferBenefit')}</span>
+                      <span className={styles.kitBlockName}>{section.kitName}</span>
                     </div>
-                  )}
-
+                    {!isNil(kitDiscountPercent) && (
+                      <span className={styles.kitBlockPercent}>−{kitDiscountPercent}%</span>
+                    )}
+                  </div>
+                  {section.positionGroups.map((positions) => renderOrderPositionGroup(positions, {
+                    inKitBlock: true,
+                    kitBlockKitName: section.kitName,
+                    reactKey: `kit-${section.kitName}-item-${positions[0].item.id}`,
+                  }))}
                 </div>
+              );
+            }
 
-                {/* Grade form — spans full card width */}
-                {isGrading && (
-                  <Form name="createGrade" initialValues={grade} onFinish={onFinish} form={form} className={styles.gradeFormRow}>
-                    <div className={styles.gradeForm} ref={gradeFormRef}>
-                      <div>
-                        <label className={styles.gradeLabel}>{t('rate')}</label>
-                        <Form.Item name="grade" rules={[newGradeValidation]} style={{ marginBottom: 0 }}>
-                          <Rate value={grade.grade} onChange={setRate} />
-                        </Form.Item>
-                      </div>
-                      <Form.Item name={['comment', 'text']} rules={[newGradeValidation]} style={{ marginBottom: 0 }}>
-                        <Input.TextArea
-                          ref={inputRef}
-                          rows={3}
-                          placeholder={t('enterComment')}
-                          style={{ borderRadius: 10 }}
-                        />
-                      </Form.Item>
-                      <div className={styles.gradeUploadWrap}>
-                        <UploadImage
-                          crop
-                          preview
-                          uploadButtonClassName={styles.gradeUploadTrigger}
-                          filelist={fileList}
-                          setFileList={setFileList}
-                          previewImage={previewImage}
-                          previewOpen={previewOpen}
-                          setCommentImages={setCommentImages}
-                          setPreviewImage={setPreviewImage}
-                          setPreviewOpen={setPreviewOpen}
-                        />
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
-                        <button className={styles.gradeSubmit} type="submit">{t('rateSubmit')}</button>
-                        <button className={styles.gradeCancel} type="button" onClick={clearGradeForm}>{t('cancel')}</button>
-                      </div>
-                    </div>
-                  </Form>
-                )}
-              </div>
-            );
+            return section.positionGroups.map((positions) => renderOrderPositionGroup(positions, {
+              inKitBlock: false,
+              reactKey: `order-item-${positions[0].item.id}`,
+            }));
           })}
         </div>
 
@@ -345,7 +421,7 @@ export const V2Order = ({ orderId, order: orderParams, onAdminOrderUpdated }: {
               <div className={styles.infoRow}>
                 <span className={styles.infoLabel}>{t('discount')}</span>
                 <span className={cn(styles.infoValue, styles.infoValueDiscount)}>
-                  − {tOrders('price', { price: order.positions.reduce((acc, { discountPrice }) => acc + discountPrice, 0) })}
+                  − {tOrders('price', { price: order.positions.reduce((acc, { discountPrice, count }) => acc + discountPrice * count, 0) })}
                 </span>
               </div>
             )}

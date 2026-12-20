@@ -53,6 +53,7 @@ $success: v2.$v2-success;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 
   // antd Checkbox.Group renders a plain div — give it the same flex column + gap
   :global(.ant-checkbox-group) {
@@ -60,6 +61,13 @@ $success: v2.$v2-success;
     flex-direction: column;
     gap: 8px;
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  :global(.ant-checkbox-group) > * {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
@@ -87,7 +95,9 @@ $success: v2.$v2-success;
 .item {
   display: grid;
   width: 100%;
-  grid-template-columns: 20px 100px 1fr 110px 112px 64px;
+  max-width: 100%;
+  min-width: 0;
+  grid-template-columns: 20px 100px minmax(0, 1fr) 110px 112px 64px;
   grid-template-areas: "chk img info price qty act";
   column-gap: 20px;
   align-items: center;
@@ -96,6 +106,7 @@ $success: v2.$v2-success;
   border-radius: 14px;
   padding: 14px 16px;
   box-sizing: border-box;
+  overflow: hidden;
   transition: box-shadow 0.22s, border-color 0.22s;
 
   cursor: pointer;
@@ -105,6 +116,82 @@ $success: v2.$v2-success;
   &.itemDisabled { opacity: 0.48; cursor: default; }
 }
 
+.kitBlock {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  background: $white;
+  border: 1px solid $navy;
+  border-radius: 14px;
+  box-shadow: v2.$v2-sh-sm;
+  overflow: hidden;
+}
+
+.kitBlockHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: $bgAlt;
+  border-bottom: 1px solid $border;
+  border-radius: 13px 13px 0 0;
+}
+
+.kitBlockHeadMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kitBlockBenefit {
+  @include v2mixins.v2-readable-font-size(9px);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: $textM;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.kitBlockName {
+  font-family: v2.$v2-font-serif;
+  font-size: 20px;
+  font-weight: 400;
+  color: $navy;
+  line-height: 1.2;
+}
+
+.kitBlockPercent {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 20px;
+  background: rgba($success, 0.12);
+  color: $success;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.itemInKitBlock {
+  min-width: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  border-bottom: 1px solid $border;
+
+  &:last-child {
+    border-bottom: none;
+  }
+
+  &:hover {
+    box-shadow: none;
+    border-color: $border;
+  }
+}
+
 // col 1 — checkbox
 .itemCheckbox {
   grid-area: chk;
@@ -112,6 +199,15 @@ $success: v2.$v2-success;
   align-items: center;
   justify-content: center;
   align-self: center;
+
+  :global(.ant-checkbox-wrapper) {
+    margin-inline-end: 0;
+  }
+
+  :global(.ant-checkbox + span) {
+    padding-inline-start: 0;
+    padding-inline-end: 0;
+  }
 }
 
 // col 2 — image wrapper + image
@@ -192,6 +288,7 @@ $success: v2.$v2-success;
   text-transform: uppercase;
   color: $textM;
   font-weight: 600;
+  line-height: 1.2;
 }
 
 .itemName {
@@ -240,6 +337,128 @@ $success: v2.$v2-success;
   color: $navy2;
   letter-spacing: -0.4px;
   white-space: nowrap;
+}
+
+.kitOld {
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  color: $textM;
+  text-decoration: line-through;
+  white-space: nowrap;
+}
+
+.kitCaption {
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  line-height: 1.2;
+  color: $textS;
+}
+
+.kitCaptionPercent {
+  color: $success;
+  font-weight: 600;
+}
+
+.kitPriceMobilePercent {
+  display: none;
+}
+
+.kitSwitchPanel {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba($navy2, 0.22);
+  border-radius: 12px;
+  background: $bgAlt;
+}
+
+.kitSwitchTitle {
+  margin: 0 0 4px;
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: $navy;
+}
+
+.kitSwitchHint {
+  margin: 0 0 10px;
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  line-height: 1.45;
+  color: $textS;
+}
+
+.kitSwitchOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kitOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba($navy2, 0.18);
+  border-radius: 10px;
+  background: $white;
+  color: $navy2;
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.kitOptionLabel {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kitOptionRadio {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid rgba($navy2, 0.35);
+  border-radius: 50%;
+  background: $white;
+}
+
+.kitOptionSelected {
+  border-color: $navy2;
+  box-shadow: 0 0 0 1px rgba($navy2, 0.12);
+
+  .kitOptionRadio {
+    border-color: $navy2;
+    box-shadow: inset 0 0 0 4px $navy2;
+  }
+}
+
+.totalsKitDiscounts[aria-hidden='true'],
+.promoDiscountSlot[aria-hidden='true'] {
+  visibility: hidden;
+}
+
+.kitOptionSaving {
+  font-weight: 600;
+  color: #3a8f66;
+}
+
+.better {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba($success, 0.14);
+  font-size: 11px;
+  font-weight: 600;
+  color: #3a8f66;
 }
 
 // col 5 — qty stepper
@@ -618,6 +837,10 @@ $success: v2.$v2-success;
   }
 }
 
+.totalsDiscount > span:last-child {
+  color: $success;
+}
+
 .totalsMain {
   display: flex;
   align-items: baseline;
@@ -703,7 +926,7 @@ $success: v2.$v2-success;
 
   // Tablet: narrow the item grid, hide unit price
   .item {
-    grid-template-columns: 20px 88px 1fr 96px 104px 64px;
+    grid-template-columns: 20px 88px minmax(0, 1fr) 96px 104px 64px;
     column-gap: 14px;
     padding: 14px 16px;
   }
@@ -753,12 +976,31 @@ $success: v2.$v2-success;
   .itemActions   { display: none; }
 
   .itemPriceMobile {
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .kitPriceMobilePercent {
+    display: inline-flex;
+    margin-left: auto;
+    font-family: v2.$v2-font-sans;
+    font-size: 13px;
+    font-weight: 600;
+    color: $success;
+    white-space: nowrap;
+  }
+
+  .itemPriceMobileAmount {
     font-family: v2.$v2-font-sans;
     font-size: 15px;
     font-weight: 600;
     color: $navy2;
     letter-spacing: -0.3px;
+    white-space: nowrap;
   }
 
   .itemMobileRow {

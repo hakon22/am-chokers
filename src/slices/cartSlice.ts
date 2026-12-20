@@ -160,7 +160,14 @@ const cartSlice = createSlice({
       })
       .addCase(addCartItem.fulfilled, (state, { payload }) => {
         if (payload.code === 1) {
-          state.cart = [...state.cart, payload.cartItem];
+          const existingCartIndex = state.cart.findIndex((cartItem) => cartItem.id === payload.cartItem.id);
+
+          if (existingCartIndex !== -1) {
+            state.cart[existingCartIndex] = payload.cartItem;
+          } else {
+            state.cart = [...state.cart, payload.cartItem];
+          }
+
           if (isGuestCartItem(payload.cartItem)) {
             window.localStorage.setItem(cartStorageKey, JSON.stringify(state.cart));
           }

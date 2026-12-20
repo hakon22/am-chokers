@@ -14,6 +14,7 @@ import { TransactionStatusEnum } from '@server/types/acquiring/enums/transaction
 import { UserEntity } from '@server/db/entities/user.entity';
 import { OrderPositionEntity } from '@server/db/entities/order.position.entity';
 import { PromotionalEntity } from '@server/db/entities/promotional.entity';
+import { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
 import { DeliveryEntity } from '@server/db/entities/delivery.entity';
 import { AcquiringTransactionEntity } from '@server/db/entities/acquiring.transaction.entity';
 
@@ -80,6 +81,16 @@ export class OrderEntity extends BaseEntity {
     name: 'promotional_id',
   })
   public promotional?: PromotionalEntity;
+
+  /** Источник скидки, которая действует в заказе */
+  @Column({
+    type: 'enum',
+    enum: OrderDiscountSourceEnum,
+    enumName: 'order_discount_source_enum',
+    nullable: true,
+    name: 'discount_source',
+  })
+  public discountSource: OrderDiscountSourceEnum | null;
 
   /** Доставка */
   @Index()

@@ -41,6 +41,7 @@ import type { PaginationEntityInterface, PaginationInterface } from '@/types/Pag
 
 export interface CatalogFiltersInterface {
   groupIds?: string[];
+  itemIds?: string[];
   collectionIds?: string[];
   compositionIds?: string[];
   colorIds?: string[];
@@ -357,6 +358,7 @@ const Catalog = ({ items: propsItems, paginationParams: propsPaginationParams, i
   const urlParams = useSearchParams();
   
   const groupParams = urlParams.getAll('groupIds');
+  const itemParams = urlParams.getAll('itemIds');
   const collectionsParams = urlParams.getAll('collectionIds');
   const compositionParams = urlParams.getAll('compositionIds');
   const colorParams = urlParams.getAll('colorIds');
@@ -376,6 +378,7 @@ const Catalog = ({ items: propsItems, paginationParams: propsPaginationParams, i
 
   const preparedInitialValues: CatalogFiltersInterface = {
     groupIds: groupParams,
+    itemIds: itemParams,
     collectionIds: collectionsParams,
     compositionIds: compositionParams,
     colorIds: colorParams,
@@ -390,6 +393,7 @@ const Catalog = ({ items: propsItems, paginationParams: propsPaginationParams, i
 
   const defaultInitialValues: CatalogFiltersInterface = {
     groupIds: [],
+    itemIds: [],
     collectionIds: [],
     compositionIds: [],
     colorIds: [],
@@ -430,6 +434,7 @@ const Catalog = ({ items: propsItems, paginationParams: propsPaginationParams, i
 
       const params = {
         ...(values?.groupIds?.length ? { groupIds: values.groupIds } : {}),
+        ...(values?.itemIds?.length ? { itemIds: values.itemIds } : {}),
         ...(values?.collectionIds?.length ? { collectionIds: values.collectionIds } : {}),
         ...(values?.compositionIds?.length ? { compositionIds: values.compositionIds } : {}),
         ...(values?.colorIds?.length ? { colorIds: values.colorIds } : {}),

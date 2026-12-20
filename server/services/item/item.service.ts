@@ -93,6 +93,48 @@ export class ItemService extends TranslationHelper {
       .setParameter('tryOnRasterImageNamePattern', this.tryOnRasterImageNamePattern);
   };
 
+  /**
+   * Фильтрует каталог по группам и отдельным товарам
+   * @param builder - запрос товаров
+   * @param query - groupIds и itemIds из query каталога
+   */
+  private applyGroupAndItemIdsFilter = (builder: SelectQueryBuilder<ItemEntity>, query?: ItemQueryInterface): void => {
+    const { groupIds, itemIds } = query ?? {};
+
+    const hasGroupIds = !_.isEmpty(groupIds);
+    const hasItemIds = !_.isEmpty(itemIds);
+
+    if (!hasGroupIds && !hasItemIds) {
+      return;
+    }
+
+    if (hasGroupIds && hasItemIds) {
+      if (!this.sqlHelpersService.hasJoin(builder, 'group')) {
+        builder.leftJoin('item.group', 'group');
+      }
+
+      builder.andWhere(new Brackets((queryBuilder) => {
+        queryBuilder
+          .where('item.group IN (:...groupIds)', { groupIds })
+          .orWhere('item.id IN (:...itemIds)', { itemIds });
+      }));
+
+      return;
+    }
+
+    if (hasGroupIds) {
+      if (!this.sqlHelpersService.hasJoin(builder, 'group')) {
+        builder.leftJoin('item.group', 'group');
+      }
+
+      builder.andWhere('item.group IN (:...groupIds)', { groupIds });
+
+      return;
+    }
+
+    builder.andWhere('item.id IN (:...itemIds)', { itemIds });
+  };
+
   private createQueryBuilder = (query?: ItemQueryInterface, options?: ItemOptionsInterface) => {
     const manager = options?.manager || this.databaseService.getManager();
 
@@ -257,9 +299,7 @@ export class ItemService extends TranslationHelper {
     if (query?.translateName) {
       builder.andWhere('item.translateName = :translateName', { translateName: query.translateName });
     }
-    if (query?.groupIds) {
-      builder.andWhere('item.group IN(:...groupIds)', { groupIds: query.groupIds });
-    }
+    this.applyGroupAndItemIdsFilter(builder, query);
     if (query?.collectionIds?.length) {
       builder.andWhere('item.collection IN(:...collectionIds)', { collectionIds: query.collectionIds });
     }

@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import cn from 'classnames';
 import axios from 'axios';
-import { isEmpty } from 'lodash';
+import { isEmpty, isNil } from 'lodash';
 import type { CheckboxProps } from 'antd/lib';
 
 import { locale } from '@/locales/pickers.locale.ru';
@@ -18,7 +18,7 @@ import { useAppDispatch, useAppSelector } from '@/hooks/reduxHooks';
 import { useUserLang } from '@/hooks/useUserLang';
 import { MobileContext, SubmitContext } from '@/components/Context';
 import { ImageHover } from '@/components/ImageHover';
-import { removeMany, removeCartItem } from '@/slices/cartSlice';
+import { removeMany, removeCartItem, replaceCart } from '@/slices/cartSlice';
 import { addFavorites, removeFavorites, fetchConfirmCode, restoreSession } from '@/slices/userSlice';
 import { createOrder, type OrderResponseInterface } from '@/slices/orderSlice';
 import { toast } from '@/utilities/toast';
@@ -45,11 +45,36 @@ import { routes } from '@/routes';
 import { DeliveryTypeEnum } from '@server/types/delivery/enums/delivery.type.enum';
 import { NotFoundContent } from '@/components/NotFoundContent';
 import { getOrderPrice, getOrderDiscount } from '@/utilities/order/getOrderPrice';
+import { calculateKitDiscount, chooseCheckoutDiscountSource, type KitQuoteLine, type KitRule } from '@/utilities/order/kitDiscount';
+import {
+  buildConfirmedCheckoutQuote,
+  buildConfirmedQuoteSelectionBindingSignature,
+  type ConfirmedCheckoutQuoteInterface,
+} from '@/utilities/order/checkoutQuoteSnapshot';
+import {
+  aggregateCheckoutPublicPositionsByItemId,
+  buildKitCartLinesFromCheckoutPublicPositions,
+  buildKitQuoteFromCheckoutPublicPositions,
+  calculateCatalogGoodsTotalRubFromCheckoutPositions,
+  mapCheckoutPublicPositionsToCatalogOrderPositions,
+  mapCheckoutPublicPositionsToOrderPositions,
+} from '@/utilities/order/checkoutPublicPositions';
+import { applyAuthoritativeCountsToCartItems } from '@/utilities/cart/applyAuthoritativeCountsToCartItems';
+import type { AuthoritativeCheckoutItemTotalsInterface } from '@/utilities/order/checkoutPublicPositions';
+import type { CheckoutPublicPositionInterface } from '@/utilities/order/checkoutPublicPositions';
+import type { CheckoutPublicPromotionalInterface } from '@/utilities/promotional/projectCheckoutPublicPromotional';
+import { buildCartKitGroups, countKitQuoteLineRegularPriceUnits } from '@/utilities/order/kitDisplayGrouping';
+import { mapCartItemsToKitCartLines, resolveVariantDeliveryPrice } from '@/utilities/order/kitCheckout';
+import { hasCheckoutPromotionalRequest } from '@/utilities/order/requiresStrictPromotionalValidation';
+import { resolveCheckoutSettlement } from '@/utilities/order/resolveCheckoutSettlement';
+import { CheckoutRecalculationReasonEnum } from '@server/types/order/enums/checkout.recalculation.reason.enum';
+import { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
 import { DateTimeSplitField } from '@/components/forms/DateTimeSplitField';
 import { MaskedInput } from '@/components/forms/MaskedInput';
 import { ConfirmPhone } from '@/components/ConfirmPhone';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { useCartItem } from '@/hooks/useCartItem';
+import { V2KitDiscountCaption } from '@/themes/v2/components/cart/V2KitDiscountCaption';
 import styles from '@/themes/v2/components/cart/V2CartPage.module.scss';
 import type { PromotionalInterface, PromotionalResponseInterface } from '@/types/promotional/PromotionalInterface';
 import type { CartItemInterface } from '@/types/cart/Cart';
@@ -64,14 +89,25 @@ import type { CDEKDeliveryDataType } from '@server/types/delivery/cdek/cdek-deli
 const YANDEX_MAPS_API_KEY = process.env.NEXT_PUBLIC_YANDEX_MAPS_API_KEY as string;
 
 // ── Qty stepper inside the item row ──────────────────────────────────────────
-const ItemQtyControl = ({ itemId }: { itemId: number }) => {
-  const { inCart, handleIncrement, handleDecrement } = useCartItem(itemId);
+const ItemQtyControl = ({
+  itemId,
+  cartRowId,
+  effectiveCount,
+}: {
+  itemId: number;
+  cartRowId: string;
+  effectiveCount?: number;
+}) => {
+  const { inCart, quantityForControls, handleIncrement, handleDecrement } = useCartItem(itemId, {
+    cartRowId,
+    effectiveCount,
+  });
   if (!inCart) return null;
 
   return (
     <div className={styles.qty}>
       <button className={styles.qtyBtn} type="button" onClick={handleDecrement}>−</button>
-      <span className={styles.qtyVal}>{inCart.count}</span>
+      <span className={styles.qtyVal}>{quantityForControls}</span>
       <button className={styles.qtyBtn} type="button" onClick={handleIncrement}>+</button>
     </div>
   );
@@ -84,17 +120,30 @@ const CartItemRow = ({
   width,
   height,
   setCartList,
+  kitLine,
+  authoritativeRowTotals,
+  showKitPricing = true,
+  inKitBlock = false,
+  kitBlockKitId,
+  kitBlockKitName,
 }: {
   item: CartItemInterface;
   lang: string;
   width: number;
   height: number;
   setCartList: React.Dispatch<React.SetStateAction<CartItemInterface[]>>;
+  kitLine?: KitQuoteLine;
+  authoritativeRowTotals?: AuthoritativeCheckoutItemTotalsInterface;
+  showKitPricing?: boolean;
+  inKitBlock?: boolean;
+  kitBlockKitId?: number;
+  kitBlockKitName?: string;
 }) => {
   const { t } = useTranslation('translation', { keyPrefix: 'pages.cart' });
   const { t: tPrice } = useTranslation('translation', { keyPrefix: 'modules.cardItem' });
   const dispatch = useAppDispatch();
   const { setIsSubmit } = useContext(SubmitContext);
+  const { isMobile } = useContext(MobileContext);
 
   const { id: userId, favorites } = useAppSelector((state) => state.user);
   const inFavorites = favorites?.find((fav) => fav.id === item.item.id);
@@ -102,8 +151,18 @@ const CartItemRow = ({
   const isDisabled = !!(item.item.deleted || item.item.outStock);
   const name = item.item.translations.find((translation) => translation.lang === lang)?.name ?? '';
   const groupName = item.item.group?.translations?.find((translation) => translation.lang === lang)?.name ?? '';
-  const unitPrice = item.item.price - item.item.discountPrice;
-  const totalPrice = unitPrice * item.count;
+  const displayCount = authoritativeRowTotals?.count ?? item.count;
+  const unitPrice = authoritativeRowTotals?.unitCatalogPayPrice ?? (item.item.price - item.item.discountPrice);
+  const catalogTotal = unitPrice * displayCount;
+  const pricingKitLine = showKitPricing ? kitLine : undefined;
+  const totalPrice = authoritativeRowTotals?.payAmount ?? pricingKitLine?.payAmount ?? catalogTotal;
+  const fullTotal = authoritativeRowTotals?.fullAmount ?? pricingKitLine?.fullAmount ?? item.item.price * displayCount;
+  const kitDiscountParts = (pricingKitLine?.parts.filter(
+    (part) => part.kitName && part.kitDiscountAmount > 0,
+  ) ?? []);
+  const regularPriceUnitCount = countKitQuoteLineRegularPriceUnits(pricingKitLine?.parts);
+  const showRegularPriceCaption = regularPriceUnitCount > 0 && !isEmpty(kitDiscountParts);
+  const showKitIncludeCaption = inKitBlock && kitBlockKitName && isEmpty(kitDiscountParts);
 
   const remove = () => {
     dispatch(removeCartItem(item.id));
@@ -128,7 +187,10 @@ const CartItemRow = ({
 
   return (
     <div
-      className={cn(styles.item, { [styles.itemDisabled]: isDisabled })}
+      className={cn(styles.item, {
+        [styles.itemDisabled]: isDisabled,
+        [styles.itemInKitBlock]: inKitBlock,
+      })}
       onClick={handleCardClick}
     >
 
@@ -167,10 +229,41 @@ const CartItemRow = ({
             {item.item.outStock && <span className={cn(styles.badge, styles.outStock)}>{t('isAbsent', { date: '' }).replace(/\s*до\s*$/, '').trim()}</span>}
             {item.item.deleted  && <span className={cn(styles.badge, styles.deleted)}>{t('deleted')}</span>}
           </div>
-          <span className={styles.itemPriceMobile}>{tPrice('price', { price: totalPrice })}</span>
+          <span className={styles.itemPriceMobile}>
+            {!isEmpty(kitDiscountParts) ? <span className={styles.kitOld}>{tPrice('price', { price: fullTotal })}</span> : null}
+            <span className={styles.itemPriceMobileAmount}>{tPrice('price', { price: totalPrice })}</span>
+            {isMobile
+              ? kitDiscountParts.map((part) => (
+                <span key={part.kitId} className={cn(styles.kitPriceMobilePercent, styles.kitCaptionPercent)}>
+                  −{part.kitDiscountPercent}%
+                </span>
+              ))
+              : null}
+          </span>
+          {kitDiscountParts.map((part, partIndex) => (
+            <V2KitDiscountCaption
+              key={`${part.kitId}-${partIndex}`}
+              unitCount={part.count}
+              lineCount={displayCount}
+              kitName={part.kitName ?? ''}
+              kitDiscountPercent={part.kitDiscountPercent ?? 0}
+            />
+          ))}
+          {showRegularPriceCaption ? (
+            <span className={styles.kitCaption}>{t('kitPartRegular', { count: regularPriceUnitCount })}</span>
+          ) : null}
+          {showKitIncludeCaption && (
+            <span className={styles.kitCaption}>{t('kitIncludeInSet', { name: kitBlockKitName })}</span>
+          )}
         </div>
         <div className={styles.itemMobileRow}>
-          {!isDisabled && <ItemQtyControl itemId={item.item.id} />}
+          {!isDisabled && (
+            <ItemQtyControl
+              itemId={item.item.id}
+              cartRowId={item.id}
+              effectiveCount={authoritativeRowTotals?.count}
+            />
+          )}
           <button className={cn(styles.iconBtn, styles.danger)} type="button" onClick={remove} title={t('delete')}>
             <DeleteOutlined />
           </button>
@@ -189,17 +282,24 @@ const CartItemRow = ({
 
       {/* col 4 — price zone (desktop only) */}
       <div className={styles.itemPriceZone}>
-        {item.count > 1 && (
+        {displayCount > 1 && (
           <span className={styles.itemPriceUnit}>
-            {tPrice('price', { price: unitPrice })} × {item.count}
+            {tPrice('price', { price: unitPrice })} × {displayCount}
           </span>
         )}
+        {!isEmpty(kitDiscountParts) ? <span className={styles.kitOld}>{tPrice('price', { price: fullTotal })}</span> : null}
         <span className={styles.itemPriceTotal}>{tPrice('price', { price: totalPrice })}</span>
       </div>
 
       {/* col 5 — qty stepper (desktop only) */}
       <div className={styles.itemQty}>
-        {!isDisabled && <ItemQtyControl itemId={item.item.id} />}
+        {!isDisabled && (
+          <ItemQtyControl
+            itemId={item.item.id}
+            cartRowId={item.id}
+            effectiveCount={authoritativeRowTotals?.count}
+          />
+        )}
       </div>
 
       {/* col 6 — actions (desktop only) */}
@@ -277,9 +377,55 @@ export const V2CartPage = () => {
   }, [filteredCart]);
 
   const [promotional, setPromotional] = useState<PromotionalInterface>();
+  const [kitRules, setKitRules] = useState<KitRule[]>([]);
+  const [manualDiscountSource, setManualDiscountSource] = useState<OrderDiscountSourceEnum | null>(null);
+  const [confirmedCheckoutQuote, setConfirmedCheckoutQuote] = useState<ConfirmedCheckoutQuoteInterface | null>(null);
+  const [kitRulesRefreshKey, setKitRulesRefreshKey] = useState(0);
+  const [isDeliveryQuoteBlocked, setIsDeliveryQuoteBlocked] = useState(false);
+  const checkoutRequestIdRef = useRef<symbol | null>(null);
+  const confirmedQuoteCheckoutBindingRef = useRef<string | null>(null);
+  const confirmedCheckoutQuoteRef = useRef(confirmedCheckoutQuote);
+  confirmedCheckoutQuoteRef.current = confirmedCheckoutQuote;
+  const kitRulesRequestControllerRef = useRef<AbortController | null>(null);
+  const cartItemIds = cart.map(({ item }) => item.id).join(',');
+
+  /**
+   * Подгружает компактные правила комплектов для корзины.
+   * Пересчёт количества и галочек дальше идёт в браузере без нового запроса.
+   */
+  useEffect(() => {
+    kitRulesRequestControllerRef.current?.abort();
+    if (!cartItemIds) {
+      setKitRules([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    kitRulesRequestControllerRef.current = controller;
+
+    axios.get<{ code: number; rules: KitRule[]; }>(routes.kit.findCalculationRules, {
+      params: { itemIds: cartItemIds },
+      signal: controller.signal,
+    })
+      .then(({ data }) => {
+        if (data.code === 1) {
+          setKitRules(data.rules ?? []);
+        }
+      })
+      .catch((error) => {
+        if (!axios.isCancel(error)) {
+          axiosErrorHandler(error, tToast);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [cartItemIds, kitRulesRefreshKey, tToast]);
+
   const [deliveryServices, setDeliveryServices] = useState<Pick<DeliveryCredentialsEntity, 'translations' | 'type' | 'password'>[]>([]);
   const [deliveryType, setDeliveryType] = useState<DeliveryTypeEnum>();
-  const [savedDeliveryPrice, setSavedDeliveryPrice] = useState(0);
+  const [savedDeliveryPrice, setSavedDeliveryPrice] = useState<number | undefined>(undefined);
   const [isOpenDeliveryWidget, setIsOpenDeliveryWidget] = useState(false);
   const [isDeliveryModalLaidOut, setIsDeliveryModalLaidOut] = useState(false);
   const [deliveryWidgetHeightPx, setDeliveryWidgetHeightPx] = useState(
@@ -318,11 +464,287 @@ export const V2CartPage = () => {
 
   const positions = cartList.map(({ id, item, count }) => ({ id, price: item.price, discountPrice: item.discountPrice, count, item })) as unknown as OrderPositionInterface[];
   const getPreparedOrder = (items: OrderPositionInterface[], deliveryPrice: number, promo?: PromotionalInterface) => ({ positions: items, deliveryPrice, promotional: promo }) as OrderInterface;
+  const kitQuote = useMemo(
+    () => calculateKitDiscount(mapCartItemsToKitCartLines(cartList), kitRules),
+    [cartList, kitRules],
+  );
+  const kitPositions = kitQuote.lines.flatMap((line) => line.parts.map((part, partIndex) => ({
+    id: line.itemId * 100 + partIndex,
+    price: part.price,
+    discountPrice: part.discountPrice,
+    count: part.count,
+    item: { id: line.itemId },
+  }))) as unknown as OrderPositionInterface[];
 
-  const count = cartList.reduce((acc, ci) => acc + ci.count, 0);
   const countCart = cart.reduce((acc, ci) => acc + ci.count, 0);
   const priceForFreeDelivery = 10000;
-  const price = getOrderPrice(getPreparedOrder(positions, 0));
+  const catalogGoodsTotal = getOrderPrice(getPreparedOrder(positions, 0));
+  const kitGoodsTotal = getOrderPrice(getPreparedOrder(kitPositions, 0));
+  const promotionalGoodsTotal = getOrderPrice(getPreparedOrder(positions, 0, promotional));
+  const quotedDeliveryPriceForVariants = savedDeliveryPrice ?? 0;
+  const kitDeliveryPrice = resolveVariantDeliveryPrice(kitGoodsTotal, deliveryType, quotedDeliveryPriceForVariants, false, priceForFreeDelivery);
+  const promotionalDeliveryPrice = resolveVariantDeliveryPrice(promotionalGoodsTotal, deliveryType, quotedDeliveryPriceForVariants, !!promotional?.freeDelivery, priceForFreeDelivery);
+  const catalogDeliveryPrice = resolveVariantDeliveryPrice(catalogGoodsTotal, deliveryType, quotedDeliveryPriceForVariants, false, priceForFreeDelivery);
+  const catalogPayable = getOrderPrice(getPreparedOrder(positions, catalogDeliveryPrice));
+  const kitPayable = kitQuote.discounts.length ? getOrderPrice(getPreparedOrder(kitPositions, kitDeliveryPrice)) : null;
+  const promotionalPayable = promotional ? getOrderPrice(getPreparedOrder(positions, promotionalDeliveryPrice, promotional)) : null;
+  const localDiscountSource = chooseCheckoutDiscountSource(kitPayable, promotionalPayable, manualDiscountSource);
+  const hasConfirmedCheckoutQuote = confirmedCheckoutQuote !== null;
+  const checkoutDiscountSource = hasConfirmedCheckoutQuote
+    ? confirmedCheckoutQuote.discountSource
+    : localDiscountSource;
+  const selectedCheckoutPositions = checkoutDiscountSource === OrderDiscountSourceEnum.KIT && kitPayable !== null
+    ? kitPositions
+    : positions;
+  const selectedCheckoutPromotional = hasConfirmedCheckoutQuote
+    ? confirmedCheckoutQuote.promotional ?? undefined
+    : checkoutDiscountSource === OrderDiscountSourceEnum.KIT
+      ? undefined
+      : promotional;
+  const localCheckoutSettlement = useMemo(() => resolveCheckoutSettlement({
+    positions: selectedCheckoutPositions,
+    deliveryType,
+    quotedDeliveryPrice: deliveryType === DeliveryTypeEnum.PICKUP ? undefined : savedDeliveryPrice,
+    promotional: selectedCheckoutPromotional as PromotionalInterface | undefined,
+  }), [selectedCheckoutPositions, deliveryType, savedDeliveryPrice, selectedCheckoutPromotional]);
+  const checkoutSettlement = hasConfirmedCheckoutQuote
+    ? {
+      ...confirmedCheckoutQuote.expectedTotals,
+      deliveryPriceRub: confirmedCheckoutQuote.expectedTotals.deliveryKopecks / 100,
+      quoteRequired: false,
+    }
+    : localCheckoutSettlement;
+  const checkoutPayable = checkoutSettlement.payableKopecks / 100;
+  const authoritativeOrderPositions = useMemo(() => {
+    if (!confirmedCheckoutQuote?.checkoutPositions?.length) {
+      return null;
+    }
+
+    return mapCheckoutPublicPositionsToOrderPositions(confirmedCheckoutQuote.checkoutPositions);
+  }, [confirmedCheckoutQuote]);
+  const authoritativeItemTotals = useMemo(() => {
+    if (!confirmedCheckoutQuote?.checkoutPositions?.length) {
+      return null;
+    }
+
+    return aggregateCheckoutPublicPositionsByItemId(confirmedCheckoutQuote.checkoutPositions);
+  }, [confirmedCheckoutQuote]);
+  const effectiveKitQuote = useMemo(() => {
+    if (
+      confirmedCheckoutQuote?.checkoutPositions?.length
+      && confirmedCheckoutQuote.discountSource === OrderDiscountSourceEnum.KIT
+    ) {
+      return buildKitQuoteFromCheckoutPublicPositions(confirmedCheckoutQuote.checkoutPositions);
+    }
+
+    return kitQuote;
+  }, [confirmedCheckoutQuote, kitQuote]);
+  const promotionalDiscountAmount = useMemo(() => {
+    const orderPositions = authoritativeOrderPositions ?? positions;
+    const deliveryPriceForPromotionalDiscount = hasConfirmedCheckoutQuote
+      ? checkoutSettlement.deliveryPriceRub
+      : promotionalDeliveryPrice;
+    const waivedDeliveryRub = promotional?.freeDelivery
+      ? (savedDeliveryPrice ?? deliveryPriceForPromotionalDiscount)
+      : 0;
+
+    if (promotional?.freeDelivery && promotional.buyTwoGetOne) {
+      return waivedDeliveryRub + getOrderDiscount(getPreparedOrder(orderPositions, deliveryPriceForPromotionalDiscount, promotional));
+    }
+
+    if (promotional?.freeDelivery) {
+      return waivedDeliveryRub;
+    }
+
+    return getOrderDiscount(getPreparedOrder(orderPositions, deliveryPriceForPromotionalDiscount, promotional));
+  }, [
+    authoritativeOrderPositions,
+    checkoutSettlement.deliveryPriceRub,
+    hasConfirmedCheckoutQuote,
+    positions,
+    promotional,
+    promotionalDeliveryPrice,
+    savedDeliveryPrice,
+  ]);
+  const cartKitLayout = useMemo(() => {
+    if (isEmpty(effectiveKitQuote.discounts)) {
+      return { groups: [], rest: cart };
+    }
+
+    return buildCartKitGroups(cart, cartList, effectiveKitQuote, kitRules);
+  }, [cart, cartList, effectiveKitQuote, kitRules]);
+  const showKitPricing = hasConfirmedCheckoutQuote
+    ? confirmedCheckoutQuote.discountSource === OrderDiscountSourceEnum.KIT
+    : checkoutDiscountSource === OrderDiscountSourceEnum.KIT;
+  const selectedDeliveryPrice = hasConfirmedCheckoutQuote
+    ? checkoutSettlement.deliveryPriceRub
+    : checkoutDiscountSource === OrderDiscountSourceEnum.KIT
+      ? kitDeliveryPrice
+      : checkoutDiscountSource === OrderDiscountSourceEnum.PROMOTIONAL
+        ? promotionalDeliveryPrice
+        : resolveVariantDeliveryPrice(promotionalGoodsTotal, deliveryType, quotedDeliveryPriceForVariants, !!promotional?.freeDelivery, priceForFreeDelivery);
+  const selectedVariantGoodsTotal = hasConfirmedCheckoutQuote
+    ? checkoutSettlement.goodsKopecks / 100
+    : checkoutDiscountSource === OrderDiscountSourceEnum.KIT
+      ? kitGoodsTotal
+      : checkoutDiscountSource === OrderDiscountSourceEnum.PROMOTIONAL
+        ? promotionalGoodsTotal
+        : catalogGoodsTotal;
+  const isSelectedVariantFreeDelivery = Boolean(selectedCheckoutPromotional?.freeDelivery)
+    || selectedVariantGoodsTotal >= priceForFreeDelivery;
+  const price = hasConfirmedCheckoutQuote && confirmedCheckoutQuote.checkoutPositions?.length
+    ? calculateCatalogGoodsTotalRubFromCheckoutPositions(confirmedCheckoutQuote.checkoutPositions)
+    : catalogGoodsTotal;
+  const count = confirmedCheckoutQuote?.checkoutPositions?.length
+    ? cartList.reduce((acc, cartItem) => (
+      acc + (authoritativeItemTotals?.get(cartItem.item.id)?.count ?? cartItem.count)
+    ), 0)
+    : cartList.reduce((acc, cartItem) => acc + cartItem.count, 0);
+  const comparableDiscountOptionPayables = useMemo(() => {
+    const quotedDeliveryPriceForCompare = deliveryType === DeliveryTypeEnum.PICKUP
+      ? undefined
+      : savedDeliveryPrice;
+
+    if (!hasConfirmedCheckoutQuote || !confirmedCheckoutQuote.checkoutPositions?.length) {
+      const localCatalogSettlement = resolveCheckoutSettlement({
+        positions,
+        deliveryType,
+        quotedDeliveryPrice: quotedDeliveryPriceForCompare,
+        priceForFreeDeliveryRub: priceForFreeDelivery,
+      });
+      const localKitSettlement = resolveCheckoutSettlement({
+        positions: kitPositions,
+        deliveryType,
+        quotedDeliveryPrice: quotedDeliveryPriceForCompare,
+        priceForFreeDeliveryRub: priceForFreeDelivery,
+      });
+      const localPromotionalSettlement = resolveCheckoutSettlement({
+        positions,
+        deliveryType,
+        quotedDeliveryPrice: quotedDeliveryPriceForCompare,
+        promotional,
+        priceForFreeDeliveryRub: priceForFreeDelivery,
+      });
+      const hasKitDiscounts = !isEmpty(kitQuote.discounts);
+      const catalogComparePayableRub = localCatalogSettlement.quoteRequired
+        ? null
+        : localCatalogSettlement.payableKopecks / 100;
+      const kitOptionPayableRub = !hasKitDiscounts || localKitSettlement.quoteRequired
+        ? null
+        : localKitSettlement.payableKopecks / 100;
+      const promotionalOptionPayableRub = !promotional || localPromotionalSettlement.quoteRequired
+        ? null
+        : localPromotionalSettlement.payableKopecks / 100;
+
+      return {
+        kitOptionPayable: kitOptionPayableRub,
+        kitOptionDiscountAmount: catalogComparePayableRub !== null && kitOptionPayableRub !== null
+          ? Math.max(0, catalogComparePayableRub - kitOptionPayableRub)
+          : null,
+        kitOptionQuoteRequired: hasKitDiscounts && localKitSettlement.quoteRequired,
+        promotionalOptionPayable: promotionalOptionPayableRub,
+        promotionalOptionDiscountAmount: catalogComparePayableRub !== null && promotionalOptionPayableRub !== null
+          ? Math.max(0, catalogComparePayableRub - promotionalOptionPayableRub)
+          : null,
+        promotionalOptionQuoteRequired: Boolean(promotional) && localPromotionalSettlement.quoteRequired,
+      };
+    }
+
+    const catalogPositions = mapCheckoutPublicPositionsToCatalogOrderPositions(
+      confirmedCheckoutQuote.checkoutPositions,
+    );
+    const compareKitCartLines = buildKitCartLinesFromCheckoutPublicPositions(
+      confirmedCheckoutQuote.checkoutPositions,
+      cart,
+    );
+    const compareKitQuote = calculateKitDiscount(compareKitCartLines, kitRules);
+    const compareKitPositions = compareKitQuote.lines.flatMap((line) => line.parts.map((part, partIndex) => ({
+      id: line.itemId * 100 + partIndex,
+      price: part.price,
+      discountPrice: part.discountPrice,
+      count: part.count,
+      item: { id: line.itemId },
+    }))) as unknown as OrderPositionInterface[];
+    const compareCatalogSettlement = resolveCheckoutSettlement({
+      positions: catalogPositions,
+      deliveryType,
+      quotedDeliveryPrice: quotedDeliveryPriceForCompare,
+      priceForFreeDeliveryRub: priceForFreeDelivery,
+    });
+    const compareKitSettlement = resolveCheckoutSettlement({
+      positions: compareKitPositions,
+      deliveryType,
+      quotedDeliveryPrice: quotedDeliveryPriceForCompare,
+      priceForFreeDeliveryRub: priceForFreeDelivery,
+    });
+    const hasCompareKitDiscounts = !isEmpty(compareKitQuote.discounts);
+    const catalogComparePayableRub = compareCatalogSettlement.quoteRequired
+      ? null
+      : compareCatalogSettlement.payableKopecks / 100;
+    const compareKitPayable = !hasCompareKitDiscounts || compareKitSettlement.quoteRequired
+      ? null
+      : compareKitSettlement.payableKopecks / 100;
+    const comparePromotionalSettlement = resolveCheckoutSettlement({
+      positions: catalogPositions,
+      deliveryType,
+      quotedDeliveryPrice: quotedDeliveryPriceForCompare,
+      promotional,
+      priceForFreeDeliveryRub: priceForFreeDelivery,
+    });
+    const comparePromotionalPayable = !promotional || comparePromotionalSettlement.quoteRequired
+      ? null
+      : comparePromotionalSettlement.payableKopecks / 100;
+    const confirmedDiscountSource = confirmedCheckoutQuote.discountSource;
+    const isConfirmedKit = confirmedDiscountSource === OrderDiscountSourceEnum.KIT;
+    const isConfirmedPromotional = confirmedDiscountSource === OrderDiscountSourceEnum.PROMOTIONAL;
+
+    const kitOptionPayableRub = isConfirmedKit
+      ? checkoutPayable
+      : compareKitPayable;
+    const promotionalOptionPayableRub = isConfirmedPromotional
+      ? checkoutPayable
+      : comparePromotionalPayable;
+
+    return {
+      kitOptionPayable: kitOptionPayableRub,
+      kitOptionDiscountAmount: catalogComparePayableRub !== null && kitOptionPayableRub !== null
+        ? Math.max(0, catalogComparePayableRub - kitOptionPayableRub)
+        : null,
+      kitOptionQuoteRequired: isConfirmedKit
+        ? false
+        : hasCompareKitDiscounts && compareKitSettlement.quoteRequired,
+      promotionalOptionPayable: promotionalOptionPayableRub,
+      promotionalOptionDiscountAmount: catalogComparePayableRub !== null && promotionalOptionPayableRub !== null
+        ? Math.max(0, catalogComparePayableRub - promotionalOptionPayableRub)
+        : null,
+      promotionalOptionQuoteRequired: isConfirmedPromotional
+        ? false
+        : Boolean(promotional) && comparePromotionalSettlement.quoteRequired,
+    };
+  }, [
+    cart,
+    checkoutPayable,
+    confirmedCheckoutQuote,
+    deliveryType,
+    hasConfirmedCheckoutQuote,
+    kitPositions,
+    kitQuote.discounts,
+    kitRules,
+    positions,
+    priceForFreeDelivery,
+    promotional,
+    savedDeliveryPrice,
+  ]);
+  const {
+    kitOptionPayable,
+    kitOptionDiscountAmount,
+    kitOptionQuoteRequired,
+    promotionalOptionPayable,
+    promotionalOptionDiscountAmount,
+    promotionalOptionQuoteRequired,
+  } = comparableDiscountOptionPayables;
+  const canCompareKitOption = kitOptionPayable !== null && !kitOptionQuoteRequired;
+  const canComparePromotionalOption = promotionalOptionPayable !== null && !promotionalOptionQuoteRequired;
 
   const width = isMobile ? 80 : 100;
   const height = Math.round(width * 1.3);
@@ -357,6 +779,7 @@ export const V2CartPage = () => {
       setIsSubmit(true);
       const { data } = await axios.get<PromotionalResponseInterface>(routes.promotional.findOneByName, { params: { name: value, cartIds: cartList.map(({ id }) => id) } });
       if (data.code === 1) {
+        setConfirmedCheckoutQuote(null);
         setPromotional(data.promotional);
         if (data.promotional.freeDelivery) {
           setDelivery((state) => ({ ...state, price: 0 }));
@@ -407,11 +830,11 @@ export const V2CartPage = () => {
     window.ecomStartWidget({
       id: 55091,
       weight: items.length * 200,
-      sumoc: getOrderPrice(getPreparedOrder(positions, delivery.price, promotional)),
+      sumoc: selectedVariantGoodsTotal,
       callbackFunction: (result: RussianPostDeliveryDataInterface) => {
         setSavedDeliveryPrice(result.cashOfDelivery / 100);
         setDelivery({
-          price: (promotional?.freeDelivery) || (getOrderPrice(getPreparedOrder(positions, 0, promotional)) >= priceForFreeDelivery) ? 0 : result.cashOfDelivery / 100,
+          price: isSelectedVariantFreeDelivery ? 0 : result.cashOfDelivery / 100,
           address: `${result.cityTo}, ${result.addressTo}`,
           type: deliveryType,
           index: result.indexTo,
@@ -455,7 +878,7 @@ export const V2CartPage = () => {
 
           setSavedDeliveryPrice(rate.delivery_sum);
           setDelivery({
-            price: (promotional?.freeDelivery) || (getOrderPrice(getPreparedOrder(positions, 0, promotional)) >= priceForFreeDelivery) ? 0 : rate.delivery_sum,
+            price: isSelectedVariantFreeDelivery ? 0 : rate.delivery_sum,
             address: compoundAddress,
             type: deliveryType,
             cdekType: type,
@@ -476,10 +899,46 @@ export const V2CartPage = () => {
 
   const resetPVZ = () => {
     setDelivery(defaultDelivery);
-    setSavedDeliveryPrice(0);
+    setSavedDeliveryPrice(undefined);
     setDeliveryType(undefined);
     form.setFieldsValue({ deliveryDateTime: undefined, telegramNickname: '' });
   };
+
+  useEffect(() => {
+    const activeConfirmedCheckoutQuote = confirmedCheckoutQuoteRef.current;
+    const deliveryBinding = {
+      deliveryType,
+      savedDeliveryPrice,
+      deliveryAddress: delivery.address,
+    };
+    const currentCheckoutBinding = buildConfirmedQuoteSelectionBindingSignature(cartList, deliveryBinding);
+
+    if (
+      activeConfirmedCheckoutQuote
+      && confirmedQuoteCheckoutBindingRef.current
+      && currentCheckoutBinding === confirmedQuoteCheckoutBindingRef.current
+    ) {
+      return;
+    }
+
+    if (activeConfirmedCheckoutQuote) {
+      confirmedQuoteCheckoutBindingRef.current = null;
+      setConfirmedCheckoutQuote(null);
+      setIsDeliveryQuoteBlocked(false);
+    }
+
+    checkoutRequestIdRef.current = null;
+  }, [cartList, delivery.address, deliveryType, savedDeliveryPrice]);
+
+  useEffect(() => {
+    checkoutRequestIdRef.current = null;
+  }, [manualDiscountSource, promotional]);
+
+  useEffect(() => {
+    if (savedDeliveryPrice !== undefined) {
+      setIsDeliveryQuoteBlocked(false);
+    }
+  }, [savedDeliveryPrice]);
 
   const onFinish = async (values: Pick<UserSignupInterface, 'name' | 'phone' | 'lang'> & { comment: string; telegramNickname?: string; delivery?: { deliveryDateTime?: Moment }; }) => {
     setIsSubmit(true);
@@ -496,7 +955,7 @@ export const V2CartPage = () => {
           deliveryDateTime: values.delivery?.deliveryDateTime?.toISOString?.(),
         }
         : delivery),
-      ...(deliveryType !== DeliveryTypeEnum.PICKUP && savedDeliveryPrice > 0
+      ...(deliveryType !== DeliveryTypeEnum.PICKUP && savedDeliveryPrice !== undefined
         ? { quotedPrice: savedDeliveryPrice }
         : {}),
     };
@@ -515,8 +974,144 @@ export const V2CartPage = () => {
         toast(tToast('timeNotOverForSms'), 'error');
       }
     } else {
-      const { payload: { code, url } } = await dispatch(createOrder({ cart: cartList, promotional, delivery: deliveryPayload, comment: values.comment, user: { name: name || values.name, phone: phone || values.phone, lang: lang || values.lang } })) as { payload: OrderResponseInterface & { url: string } };
-      if (code === 1) {
+      const checkoutRequestId = Symbol();
+      checkoutRequestIdRef.current = checkoutRequestId;
+      const previousPayable = checkoutPayable;
+      const orderDiscountSource = hasConfirmedCheckoutQuote
+        ? confirmedCheckoutQuote.discountSource
+        : localDiscountSource;
+      const orderExpectedTotals = hasConfirmedCheckoutQuote
+        ? confirmedCheckoutQuote.expectedTotals
+        : {
+          payableKopecks: localCheckoutSettlement.payableKopecks,
+          goodsKopecks: localCheckoutSettlement.goodsKopecks,
+          deliveryKopecks: localCheckoutSettlement.deliveryKopecks,
+        };
+      const orderPromotional = hasConfirmedCheckoutQuote
+        ? (confirmedCheckoutQuote.promotional ?? promotional)
+        : promotional;
+      const promotionalForRequest = hasCheckoutPromotionalRequest(orderPromotional)
+        ? (orderPromotional as PromotionalInterface)
+        : undefined;
+      const { payload } = await dispatch(createOrder({
+        cart: cartList,
+        promotional: promotionalForRequest,
+        discountSource: orderDiscountSource === null
+          ? undefined
+          : orderDiscountSource ?? undefined,
+        delivery: deliveryPayload,
+        comment: values.comment,
+        user: { name: name || values.name, phone: phone || values.phone, lang: lang || values.lang },
+        expectedTotals: orderExpectedTotals,
+      })) as { payload: OrderResponseInterface & {
+        url?: string;
+        reason?: string;
+        expectedTotals?: typeof orderExpectedTotals;
+        discountSource?: OrderDiscountSourceEnum | null;
+        promotional?: CheckoutPublicPromotionalInterface | null;
+        checkoutPositions?: CheckoutPublicPositionInterface[];
+      }; };
+
+      const { code, url } = payload;
+      const isStaleCheckoutRequest = checkoutRequestIdRef.current !== checkoutRequestId;
+
+      if (isStaleCheckoutRequest && !(code === 1 && url)) {
+        setIsSubmit(false);
+        return;
+      }
+
+      if (code === 3 && payload.expectedTotals) {
+        if (payload.reason === CheckoutRecalculationReasonEnum.DELIVERY_QUOTE_REQUIRED) {
+          toast(t('deliveryQuoteRequired'), 'error');
+          setIsDeliveryQuoteBlocked(true);
+          setSavedDeliveryPrice(undefined);
+          setIsSubmit(false);
+          return;
+        }
+
+        if (!isStaleCheckoutRequest) {
+          const payable = payload.expectedTotals.payableKopecks / 100;
+          toast(t('checkoutTotalsChanged', {
+            payable: tPrice('price', { price: payable }),
+            previous: tPrice('price', { price: previousPayable }),
+          }), 'error');
+          const authoritativeTotalsByItemId = payload.checkoutPositions?.length
+            ? aggregateCheckoutPublicPositionsByItemId(payload.checkoutPositions)
+            : null;
+          const hasAuthoritativeCountDrift = Boolean(authoritativeTotalsByItemId)
+            && cartList.some((cartItem) => {
+              const authoritativeTotals = authoritativeTotalsByItemId?.get(cartItem.item.id);
+
+              return authoritativeTotals && authoritativeTotals.count !== cartItem.count;
+            });
+
+          const nextCartList = hasAuthoritativeCountDrift && authoritativeTotalsByItemId
+            ? cartList.map((cartItem) => {
+              const authoritativeTotals = authoritativeTotalsByItemId.get(cartItem.item.id);
+
+              if (!authoritativeTotals || authoritativeTotals.count === cartItem.count) {
+                return cartItem;
+              }
+
+              return {
+                ...cartItem,
+                count: authoritativeTotals.count,
+              };
+            })
+            : cartList;
+
+          if (authoritativeTotalsByItemId && hasAuthoritativeCountDrift) {
+            const syncedCart = applyAuthoritativeCountsToCartItems(cart, cartList, authoritativeTotalsByItemId);
+
+            dispatch(replaceCart(syncedCart));
+            const cartStorageKey = process.env.NEXT_PUBLIC_CART_STORAGE_KEY ?? '';
+
+            if (cartStorageKey && syncedCart.some((cartItem) => isNil(cartItem.user?.id))) {
+              window.localStorage.setItem(cartStorageKey, JSON.stringify(syncedCart));
+            }
+
+            setCartList(nextCartList);
+          }
+
+          const deliveryBinding = {
+            deliveryType,
+            savedDeliveryPrice,
+            deliveryAddress: delivery.address,
+          };
+
+          confirmedQuoteCheckoutBindingRef.current = buildConfirmedQuoteSelectionBindingSignature(
+            nextCartList,
+            deliveryBinding,
+          );
+
+          setConfirmedCheckoutQuote(buildConfirmedCheckoutQuote(
+            payload.discountSource ?? null,
+            payload.expectedTotals,
+            payload.promotional,
+            payload.checkoutPositions,
+          ));
+          setKitRulesRefreshKey((previousKey) => previousKey + 1);
+          setManualDiscountSource(payload.discountSource ?? null);
+          setIsDeliveryQuoteBlocked(false);
+
+          if (payload.discountSource === OrderDiscountSourceEnum.PROMOTIONAL && payload.promotional) {
+            setPromotional(payload.promotional as PromotionalInterface);
+            form.setFieldValue('promotional', payload.promotional.name);
+          }
+
+          if (!payload.discountSource && !payload.promotional) {
+            setPromotional(undefined);
+            form.setFieldValue('promotional', undefined);
+          }
+        }
+
+        setIsSubmit(false);
+        return;
+      }
+
+      setConfirmedCheckoutQuote(null);
+
+      if (code === 1 && url) {
         const ids = cartList.map(({ id }) => id);
         setPromotional(undefined);
         form.setFieldValue('promotional', undefined);
@@ -562,9 +1157,28 @@ export const V2CartPage = () => {
   const isPersonalDataConsent = Form.useWatch('personalDataConsent', form);
   const selectPromotionField = !!promotionalValue;
 
-  const isDeliveryFree = (promotional?.freeDelivery) || (getOrderPrice(getPreparedOrder(positions, 0, promotional)) >= priceForFreeDelivery);
-  const totalPrice = getOrderPrice(getPreparedOrder(positions, delivery.price, promotional));
-  const isSubmitDisabled = !filteredCart.length || !delivery.address || !isPersonalDataConsent || !count || isSubmit || (deliveryType === DeliveryTypeEnum.PICKUP && !deliveryDateTimeValue);
+  const checkoutGoodsTotalRub = checkoutSettlement.goodsKopecks / 100;
+  const isDeliveryQuoteMissing = deliveryType !== DeliveryTypeEnum.PICKUP
+    && deliveryType !== undefined
+    && (isDeliveryQuoteBlocked || checkoutSettlement.quoteRequired);
+  const isDeliveryFree = !isDeliveryQuoteMissing && selectedDeliveryPrice === 0 && (
+    deliveryType === DeliveryTypeEnum.PICKUP
+    || checkoutGoodsTotalRub >= priceForFreeDelivery
+    || !!selectedCheckoutPromotional?.freeDelivery
+  );
+  const deliveryPriceLabel = isDeliveryQuoteMissing
+    ? t('deliveryPriceUnknown')
+    : (isDeliveryFree ? t('free') : tPrice('price', { price: selectedDeliveryPrice }));
+  const totalPrice = checkoutPayable;
+  const isDeliveryQuoteBlockedForCheckout = isDeliveryQuoteBlocked && checkoutSettlement.quoteRequired;
+  const isSubmitDisabled = !filteredCart.length
+    || !delivery.address
+    || !isPersonalDataConsent
+    || !count
+    || isSubmit
+    || isDeliveryQuoteMissing
+    || isDeliveryQuoteBlockedForCheckout
+    || (deliveryType === DeliveryTypeEnum.PICKUP && !deliveryDateTimeValue);
   const isPromotionalInputDisabled = !hasMounted
     || !filteredCart.length
     || !delivery.address
@@ -573,6 +1187,12 @@ export const V2CartPage = () => {
   useEffect(() => {
     setHasMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!checkoutSettlement.quoteRequired) {
+      setIsDeliveryQuoteBlocked(false);
+    }
+  }, [checkoutSettlement.quoteRequired]);
 
   useEffect(() => {
     axios.get<{ code: number; deliveryList: DeliveryCredentialsEntity[] }>(routes.delivery.findMany)
@@ -594,8 +1214,7 @@ export const V2CartPage = () => {
       detail.id,
       lastYandexWidgetDeliveryPriceRef.current,
     );
-    const isSelectedDeliveryFree = (promotional?.freeDelivery)
-      || (getOrderPrice(getPreparedOrder(positions, 0, promotional)) >= priceForFreeDelivery);
+    const isSelectedDeliveryFree = isSelectedVariantFreeDelivery;
     setSavedDeliveryPrice(quotedDeliveryPrice);
     setDelivery({
       price: isSelectedDeliveryFree ? 0 : quotedDeliveryPrice,
@@ -642,13 +1261,13 @@ export const V2CartPage = () => {
     if (promotional?.items?.length) {
       const cartItemIds = cartList.map(({ item }) => item.id);
       if (!promotional.items.some(({ id }) => cartItemIds.includes(id))) {
-        if (promotional?.freeDelivery) setDeliveryEffect((state) => ({ ...state, price: savedDeliveryPrice }));
+        if (promotional?.freeDelivery) setDeliveryEffect((state) => ({ ...state, price: savedDeliveryPrice ?? 0 }));
         setPromotionalEffect(undefined);
         form.setFieldValue('promotional', undefined);
       }
     }
-    setDeliveryEffect((state) => ({ ...state, price: isDeliveryFree ? 0 : savedDeliveryPrice }));
-  }, [count, promotional, savedDeliveryPrice, isDeliveryFree]);
+    setDeliveryEffect((state) => (state.price === selectedDeliveryPrice ? state : { ...state, price: selectedDeliveryPrice }));
+  }, [count, promotional, savedDeliveryPrice, selectedDeliveryPrice]);
 
   return (
     <div className={styles.page}>
@@ -718,7 +1337,33 @@ export const V2CartPage = () => {
                   <NotFoundContent text={t('notFoundContent')} />
                 </div>
               )}
-              {cart.map((item) => (
+              {cartKitLayout.groups.map((group) => (
+                <div key={group.kitId} className={styles.kitBlock}>
+                  <div className={styles.kitBlockHead}>
+                    <div className={styles.kitBlockHeadMain}>
+                      <span className={styles.kitBlockBenefit}>{tPrice('kitOfferBenefit')}</span>
+                      <span className={styles.kitBlockName}>{group.kitName}</span>
+                    </div>
+                  </div>
+                  {group.items.map((item) => (
+                    <CartItemRow
+                      key={item.id}
+                      item={item}
+                      lang={lang}
+                      width={width}
+                      height={height}
+                      setCartList={setCartList}
+                      showKitPricing={showKitPricing}
+                      inKitBlock
+                      kitBlockKitId={group.kitId}
+                      kitBlockKitName={group.kitName}
+                      kitLine={effectiveKitQuote.lines.find((line) => line.itemId === item.item.id)}
+                      authoritativeRowTotals={authoritativeItemTotals?.get(item.item.id)}
+                    />
+                  ))}
+                </div>
+              ))}
+              {cartKitLayout.rest.map((item) => (
                 <CartItemRow
                   key={item.id}
                   item={item}
@@ -726,6 +1371,11 @@ export const V2CartPage = () => {
                   width={width}
                   height={height}
                   setCartList={setCartList}
+                  showKitPricing={showKitPricing}
+                  kitLine={cartList.some((selectedItem) => selectedItem.id === item.id)
+                    ? effectiveKitQuote.lines.find((line) => line.itemId === item.item.id)
+                    : undefined}
+                  authoritativeRowTotals={authoritativeItemTotals?.get(item.item.id)}
                 />
               ))}
             </Checkbox.Group>
@@ -829,8 +1479,97 @@ export const V2CartPage = () => {
           </div>
           <div className={styles.totalsRow}>
             <span>{t('delivery')}</span>
-            <span>{isDeliveryFree ? t('free') : tPrice('price', { price: delivery.price })}</span>
+            <span>{deliveryPriceLabel}</span>
           </div>
+          {!isEmpty(effectiveKitQuote.discounts) ? (
+            <div
+              className={styles.totalsKitDiscounts}
+              aria-hidden={!showKitPricing}
+            >
+              {effectiveKitQuote.discounts.map((discount) => (
+                <div key={discount.kitId} className={cn(styles.totalsRow, styles.totalsDiscount)}>
+                  <span>{discount.kitName}</span>
+                  <span>−{tPrice('price', { price: discount.amount })}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {kitPayable !== null && promotionalPayable !== null && (
+            <div className={styles.kitSwitchPanel}>
+              <p className={styles.kitSwitchTitle}>{t('kitSwitch')}</p>
+              <p className={styles.kitSwitchHint}>{t('kitSwitchHint')}</p>
+              <div className={styles.kitSwitchOptions}>
+                <button
+                  type="button"
+                  className={cn(styles.kitOption, { [styles.kitOptionSelected]: checkoutDiscountSource === OrderDiscountSourceEnum.KIT })}
+                  onClick={() => {
+                    const isConfirmedKitSelection = hasConfirmedCheckoutQuote
+                      && confirmedCheckoutQuote.discountSource === OrderDiscountSourceEnum.KIT
+                      && checkoutDiscountSource === OrderDiscountSourceEnum.KIT;
+
+                    if (isConfirmedKitSelection) {
+                      return;
+                    }
+
+                    checkoutRequestIdRef.current = null;
+                    setConfirmedCheckoutQuote(null);
+                    setManualDiscountSource(OrderDiscountSourceEnum.KIT);
+                    setIsDeliveryQuoteBlocked(false);
+                  }}
+                >
+                  <span className={styles.kitOptionLabel}>
+                    <span className={styles.kitOptionRadio} aria-hidden />
+                    <span>
+                      {t('kitOption')}
+                      {' '}
+                      <span className={styles.kitOptionSaving}>
+                        {kitOptionQuoteRequired
+                          ? t('deliveryTariffPending')
+                          : t('kitOptionDiscount', { price: tPrice('price', { price: kitOptionDiscountAmount ?? 0 }) })}
+                      </span>
+                    </span>
+                  </span>
+                  {canCompareKitOption && canComparePromotionalOption && (kitOptionPayable ?? 0) <= (promotionalOptionPayable ?? 0)
+                    ? <span className={styles.better}>{t('better')}</span>
+                    : null}
+                </button>
+                <button
+                  type="button"
+                  className={cn(styles.kitOption, { [styles.kitOptionSelected]: checkoutDiscountSource === OrderDiscountSourceEnum.PROMOTIONAL })}
+                  onClick={() => {
+                    const isConfirmedPromotionalSelection = hasConfirmedCheckoutQuote
+                      && confirmedCheckoutQuote.discountSource === OrderDiscountSourceEnum.PROMOTIONAL
+                      && checkoutDiscountSource === OrderDiscountSourceEnum.PROMOTIONAL;
+
+                    if (isConfirmedPromotionalSelection) {
+                      return;
+                    }
+
+                    checkoutRequestIdRef.current = null;
+                    setConfirmedCheckoutQuote(null);
+                    setManualDiscountSource(OrderDiscountSourceEnum.PROMOTIONAL);
+                    setIsDeliveryQuoteBlocked(false);
+                  }}
+                >
+                  <span className={styles.kitOptionLabel}>
+                    <span className={styles.kitOptionRadio} aria-hidden />
+                    <span>
+                      {t('promotionalOption')}
+                      {' '}
+                      <span className={styles.kitOptionSaving}>
+                        {promotionalOptionQuoteRequired
+                          ? t('deliveryTariffPending')
+                          : t('kitOptionDiscount', { price: tPrice('price', { price: promotionalOptionDiscountAmount ?? 0 }) })}
+                      </span>
+                    </span>
+                  </span>
+                  {canCompareKitOption && canComparePromotionalOption && (promotionalOptionPayable ?? 0) < (kitOptionPayable ?? 0)
+                    ? <span className={styles.better}>{t('better')}</span>
+                    : null}
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Promo */}
           <div className={styles.promoRow}>
@@ -842,20 +1581,23 @@ export const V2CartPage = () => {
                     color="success"
                     variant="outlined"
                     closeIcon={<CloseOutlined style={{ fontSize: 10 }} />}
-                    onClose={() => setPromotional(undefined)}
+                    onClose={() => {
+                      checkoutRequestIdRef.current = null;
+                      setConfirmedCheckoutQuote(null);
+                      setPromotional(undefined);
+                    }}
                     style={{ margin: 0 }}
                   >
                     {t('promotionalName', { name: promotional.name })}
                   </Tag>
-                  <span className={styles.promoDiscount}>
-                    {t('promotionalDiscount', {
-                      discount: promotional.freeDelivery && promotional.buyTwoGetOne
-                        ? savedDeliveryPrice + getOrderDiscount(getPreparedOrder(positions, delivery.price, promotional))
-                        : promotional.freeDelivery
-                          ? savedDeliveryPrice
-                          : getOrderDiscount(getPreparedOrder(positions, delivery.price, promotional)),
-                    })}
-                  </span>
+                  <div
+                    className={styles.promoDiscountSlot}
+                    aria-hidden={checkoutDiscountSource !== OrderDiscountSourceEnum.PROMOTIONAL}
+                  >
+                    <span className={styles.promoDiscount}>
+                      {t('promotionalDiscount', { discount: promotionalDiscountAmount })}
+                    </span>
+                  </div>
                 </div>
               )
               : (

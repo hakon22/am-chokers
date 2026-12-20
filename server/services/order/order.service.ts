@@ -1,5 +1,6 @@
 import { Container, Singleton } from 'typescript-ioc';
 import _ from 'lodash';
+import type { EntityManager } from 'typeorm';
 
 import { SiteSettingsService } from '@server/services/settings/site-settings.service';
 import { OrderEntity } from '@server/db/entities/order.entity';
@@ -7,6 +8,7 @@ import { OrderPositionEntity } from '@server/db/entities/order.position.entity';
 import { DeliveryEntity } from '@server/db/entities/delivery.entity';
 import { UserService } from '@server/services/user/user.service';
 import { PromotionalService } from '@server/services/promotional/promotional.service';
+import { KitService } from '@server/services/kit/kit.service';
 import { AcquiringService } from '@server/services/acquiring/acquiring.service';
 import { BaseService } from '@server/services/app/base.service';
 import { OrderStatusEnum } from '@server/types/order/enums/order.status.enum';
@@ -19,17 +21,33 @@ import { getNextOrderStatuses } from '@/utilities/order/getNextOrderStatus';
 import { getOrderStatusTranslate } from '@/utilities/order/getOrderStatusTranslate';
 import { routes } from '@/routes';
 import { getOrderPrice } from '@/utilities/order/getOrderPrice';
+import { calculateKitDiscount, itemMatchesKitInclude, resolveStoredDiscountSource } from '@/utilities/order/kitDiscount';
+import { mapCartItemsToKitCartLines, mergeReturnedItemCounts } from '@/utilities/order/kitCheckout';
+import { buildCheckoutPublicPositions } from '@/utilities/order/checkoutPublicPositions';
+import { projectOrderForCheckoutResponse } from '@/utilities/order/projectOrderForCheckoutResponse';
+import { projectCheckoutPublicPromotional } from '@/utilities/promotional/projectCheckoutPublicPromotional';
+import { hasCheckoutPromotionalRequest, requiresStrictPromotionalValidation } from '@/utilities/order/requiresStrictPromotionalValidation';
+import { resolveCheckoutSettlement, type CheckoutExpectedTotalsInterface } from '@/utilities/order/resolveCheckoutSettlement';
+import { CheckoutRecalculationReasonEnum } from '@server/types/order/enums/checkout.recalculation.reason.enum';
+import { CreateOrderCheckoutTransactionOutcomeEnum } from '@server/types/order/enums/create-order.checkout.transaction.outcome.enum';
+import { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
+import { isCreateOrderCheckoutRecalculationTransaction } from '@server/types/order/create-order.checkout.transaction.result.interface';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
-import type { PromotionalEntity } from '@server/db/entities/promotional.entity';
+import { PromotionalEntity } from '@server/db/entities/promotional.entity';
 import type { CartItemInterface } from '@/types/cart/Cart';
 import type { OrderQueryInterface } from '@server/types/order/order.query.interface';
 import type { OrderOptionsInterface } from '@server/types/order/order.options.interface';
 import type { ParamsIdInterface } from '@server/types/params.id.interface';
 import type { PassportRequestInterface } from '@server/types/user/user.request.interface';
-import type { FetchOrdersInterface, OrderInterface, CreateDeliveryInterface } from '@/types/order/Order';
+import type {
+  CreateDeliveryInterface,
+  FetchOrdersInterface,
+  OrderInterface,
+} from '@/types/order/Order';
+import type { CreateOrderCreatedPayloadInterface, CreateOrderServiceResult } from '@server/types/order/create-order.service.result.interface';
+import type { OrderPositionInterface } from '@/types/order/OrderPosition';
 import type { PromotionalInterface } from '@/types/promotional/PromotionalInterface';
-import type { CartEntity } from '@server/db/entities/cart.entity';
 import type { ItemEntity } from '@server/db/entities/item.entity';
 
 @Singleton
@@ -41,6 +59,8 @@ export class OrderService extends BaseService {
   private readonly userService = Container.get(UserService);
 
   private readonly promotionalService = Container.get(PromotionalService);
+
+  private readonly kitService = Container.get(KitService);
 
   private readonly acquiringService = Container.get(AcquiringService);
 
@@ -77,6 +97,7 @@ export class OrderService extends BaseService {
           'order.deleted',
           'order.comment',
           'order.receiptId',
+          'order.discountSource',
         ])
         .leftJoin('order.user', 'user')
         .addSelect([
@@ -93,6 +114,8 @@ export class OrderService extends BaseService {
           'positions.price',
           'positions.discount',
           'positions.discountPrice',
+          'positions.kitName',
+          'positions.kitDiscountPercent',
           'positions.count',
         ])
         .leftJoin('positions.grade', 'grade')
@@ -190,27 +213,32 @@ export class OrderService extends BaseService {
     return [orders, count];
   };
 
-  public createOne = async (body: CartItemInterface[], user: PassportRequestInterface, delivery: CreateDeliveryInterface, comment?: string, promotional?: PromotionalInterface, yclid?: string) => {
+  public createOne = async (
+    body: CartItemInterface[],
+    user: PassportRequestInterface,
+    delivery: CreateDeliveryInterface,
+    comment?: string,
+    promotional?: PromotionalInterface,
+    yclid?: string,
+    discountSource?: OrderDiscountSourceEnum | null,
+    expectedTotals?: CheckoutExpectedTotalsInterface,
+  ): Promise<CreateOrderServiceResult> => {
     const cartIds = body.map(({ id }) => id);
-    let validatedPromo: PromotionalEntity | undefined;
+    const requestedKitDiscount = discountSource === OrderDiscountSourceEnum.KIT;
+    const hasPromotionalRequest = hasCheckoutPromotionalRequest(promotional);
+    const strictPromotionalValidation = requiresStrictPromotionalValidation(discountSource, hasPromotionalRequest);
+    let reservePromotionalId: number | undefined;
+    let strictlyValidatedPromotional: PromotionalEntity | undefined;
 
-    if (promotional) {
-      validatedPromo = await this.promotionalService.findOne({ id: promotional.id }, user.lang);
+    const requestedPromotionalId = promotional?.id;
 
-      if (validatedPromo.name === process.env.NEXT_PUBLIC_PROMO && user?.phone) {
-        const fetchedUser = await this.userService.findOne({ phone: user.phone }, { withOrders: true });
-        if (fetchedUser?.orders.some((order) => order.isPayment)) {
-          throw new Error(user.lang === UserLangEnum.RU
-            ? `Промокод "${promotional.name}" не может быть использован`
-            : `Promo code "${promotional.name}" cannot be used`);
-        }
-      }
+    if (!_.isNil(requestedPromotionalId) && strictPromotionalValidation) {
+      const loadedPromotional = await this.promotionalService.findOne({ id: requestedPromotionalId }, user.lang);
 
-      if (!isMoscowCalendarDayBetween(validatedPromo.start, validatedPromo.end) || !validatedPromo.active) {
-        throw new Error(user.lang === UserLangEnum.RU
-          ? `Промокод "${promotional.name}" не активен или истёк`
-          : `Promo code "${promotional.name}" is not active or has expired`);
-      }
+      await this.assertPromotionalEligibleForCheckoutWithWelcome(loadedPromotional, promotional?.name ?? loadedPromotional.name, user);
+      strictlyValidatedPromotional = loadedPromotional;
+    } else if (!_.isNil(requestedPromotionalId) && requestedKitDiscount) {
+      reservePromotionalId = requestedPromotionalId;
     }
 
     if (delivery.type === DeliveryTypeEnum.PICKUP && delivery.deliveryDateTime) {
@@ -218,29 +246,21 @@ export class OrderService extends BaseService {
       this.siteSettingsService.assertPickupDateTimeNotBlocked(delivery.deliveryDateTime, blockedRanges, user.lang);
     }
 
-    const [order, refreshToken]: [OrderEntity, string | undefined] = await this.databaseService.getManager().transaction(async (manager) => {
-      const orderRepo = manager.getRepository(OrderEntity);
-      const orderPositionRepo = manager.getRepository(OrderPositionEntity);
-      const deliveryRepo = manager.getRepository(DeliveryEntity);
-
-      const createdUser = await this.userService.createOne(user?.name, user?.phone, user?.lang, manager);
-
-      if (validatedPromo) {
-        const orderUserId = user.id || createdUser.user?.id;
-
-        await this.promotionalService.assertSingleUsePromotionalAvailable(
-          validatedPromo,
-          orderUserId,
-          user.lang,
-        );
-      }
-
-      const cart = await this.cartService.findMany(null, undefined, { ids: cartIds }, { manager });
+    const checkoutManager = this.databaseService.getManager();
+    const checkoutTransactionResult = await checkoutManager.transaction(async (manager) => {
+      const cart = await this.cartService.findManyLockedByIds(cartIds, manager);
 
       if (!cart.length) {
         throw new Error(user.lang === UserLangEnum.RU
           ? 'Нет позиций для заказа. Обновите страницу'
           : 'There are no items to order. Refresh the page.',
+        );
+      }
+
+      if (cart.length !== cartIds.length) {
+        throw new Error(user.lang === UserLangEnum.RU
+          ? 'Состав корзины изменился. Обновите страницу'
+          : 'The cart has changed. Refresh the page.',
         );
       }
 
@@ -270,39 +290,181 @@ export class OrderService extends BaseService {
           : `Order cannot be placed: Item ${name} is temporarily out of stock`);
       }
 
+      let preparedPositions = requestedKitDiscount
+        ? await this.buildKitPositions(cart, manager)
+        : this.mapCartToCatalogOrderPositions(cart);
+      let applyKitDiscount = requestedKitDiscount && preparedPositions.some(({ kitDiscountPercent }) => kitDiscountPercent);
+
+      if (requestedKitDiscount && !applyKitDiscount) {
+        preparedPositions = this.mapCartToCatalogOrderPositions(cart);
+        applyKitDiscount = false;
+      }
+
+      const existingOrderUserId = await this.resolveExistingOrderUserId(user);
+      let checkoutPromo: PromotionalEntity | undefined;
+
+      if (!applyKitDiscount) {
+        if (strictlyValidatedPromotional) {
+          checkoutPromo = await this.resolveTransactionalPromotional(
+            strictlyValidatedPromotional,
+            manager,
+            user,
+            true,
+          );
+        } else if (reservePromotionalId) {
+          checkoutPromo = await this.resolveReservePromotionalById(
+            reservePromotionalId,
+            manager,
+            user,
+            existingOrderUserId,
+          );
+        }
+      }
+
+      const orderPromotional = applyKitDiscount || !checkoutPromo
+        ? undefined
+        : checkoutPromo as PromotionalInterface;
+      const storedDiscountSource = resolveStoredDiscountSource(
+        discountSource,
+        applyKitDiscount,
+        !applyKitDiscount && !!checkoutPromo,
+      );
+      const settlementPositions = preparedPositions.map((position, positionIndex) => ({
+        id: positionIndex + 1,
+        count: position.count,
+        price: position.price,
+        discountPrice: position.discountPrice,
+        item: { id: position.item.id },
+      })) as OrderPositionInterface[];
+
+      const settlement = resolveCheckoutSettlement({
+        positions: settlementPositions,
+        deliveryType: delivery.type,
+        quotedDeliveryPrice: delivery.quotedPrice,
+        legacyDeliveryPriceRub: expectedTotals ? undefined : delivery.price,
+        promotional: orderPromotional,
+      });
+
+      if (expectedTotals) {
+        if (settlement.quoteRequired) {
+          return {
+            outcome: CreateOrderCheckoutTransactionOutcomeEnum.RECALCULATION,
+            reason: CheckoutRecalculationReasonEnum.DELIVERY_QUOTE_REQUIRED,
+            expectedTotals: {
+              goodsKopecks: settlement.goodsKopecks,
+              deliveryKopecks: settlement.deliveryKopecks,
+              payableKopecks: settlement.payableKopecks,
+            },
+            discountSource: storedDiscountSource,
+            promotional: orderPromotional ?? null,
+            checkoutPositions: buildCheckoutPublicPositions(preparedPositions),
+          } as const;
+        }
+
+        const totalsMatch = settlement.payableKopecks === expectedTotals.payableKopecks
+          && settlement.goodsKopecks === expectedTotals.goodsKopecks
+          && settlement.deliveryKopecks === expectedTotals.deliveryKopecks;
+
+        if (!totalsMatch) {
+          return {
+            outcome: CreateOrderCheckoutTransactionOutcomeEnum.RECALCULATION,
+            reason: CheckoutRecalculationReasonEnum.CHECKOUT_TOTAL_CHANGED,
+            expectedTotals: {
+              goodsKopecks: settlement.goodsKopecks,
+              deliveryKopecks: settlement.deliveryKopecks,
+              payableKopecks: settlement.payableKopecks,
+            },
+            discountSource: storedDiscountSource,
+            promotional: orderPromotional ?? null,
+            checkoutPositions: buildCheckoutPublicPositions(preparedPositions),
+          } as const;
+        }
+      }
+
       this.acquiringService.assertReceiptPositionsWithinLimit(
         cart.map(({ item, count }) => ({ price: item.price, count })),
-        delivery.price,
+        settlement.deliveryPriceRub,
         user.lang,
       );
 
-      const preparedPositions = cart.map((value) => ({
-        count: value.count,
-        price: value.item.price,
-        discount: value.item.discount,
-        discountPrice: value.item.discountPrice,
-        item: { id: value.item.id },
-      })) as OrderInterface['positions'];
+      const createdUser = await this.userService.createOne(user?.name, user?.phone, user?.lang, manager);
+      const finalOrderUserId = user.id || createdUser.user?.id;
 
-      const positions = await orderPositionRepo.save(preparedPositions);
+      if (checkoutPromo && !applyKitDiscount) {
+        await this.promotionalService.assertSingleUsePromotionalAvailable(
+          checkoutPromo,
+          finalOrderUserId,
+          user.lang,
+        );
+      }
+
+      const resolvedDelivery: CreateDeliveryInterface = {
+        ...delivery,
+        price: settlement.deliveryPriceRub,
+      };
+      const orderRepo = manager.getRepository(OrderEntity);
+      const orderPositionRepo = manager.getRepository(OrderPositionEntity);
+      const deliveryRepo = manager.getRepository(DeliveryEntity);
+
+      const positions = await orderPositionRepo.save(
+        preparedPositions.map((position) => ({
+          count: position.count,
+          price: position.price,
+          discount: position.discount,
+          discountPrice: position.discountPrice,
+          kitName: position.kitName,
+          kitDiscountPercent: position.kitDiscountPercent,
+          item: position.item,
+        })),
+      );
       await this.cartService.deleteMany(null, cartIds, { manager });
-
       const created = await orderRepo.save({
         status: OrderStatusEnum.NOT_PAID,
-        user: { id: user.id || createdUser.user?.id },
-        deliveryPrice: delivery.price,
-        quotedDeliveryPrice: delivery.quotedPrice ?? null,
+        user: { id: finalOrderUserId },
+        deliveryPrice: resolvedDelivery.price,
+        quotedDeliveryPrice: resolvedDelivery.quotedPrice ?? null,
         positions,
-        promotional,
+        promotional: applyKitDiscount ? null : checkoutPromo ?? null,
+        discountSource: storedDiscountSource,
         comment,
         yclid: yclid || null,
-        delivery: await deliveryRepo.create(delivery).save(),
+        delivery: await deliveryRepo.create(resolvedDelivery).save(),
       } as OrderEntity);
-
       const newOrder = await this.findOne({ id: created.id }, user.lang, {}, { manager });
+      const verifiedPromotional = applyKitDiscount ? null : checkoutPromo ?? null;
 
-      return [newOrder, createdUser.refreshToken];
+      if (verifiedPromotional) {
+        newOrder.promotional = verifiedPromotional;
+      }
+
+      return {
+        outcome: CreateOrderCheckoutTransactionOutcomeEnum.CREATED,
+        order: newOrder,
+        refreshToken: createdUser.refreshToken,
+        verifiedPromotional,
+      } as const;
     });
+
+    if (isCreateOrderCheckoutRecalculationTransaction(checkoutTransactionResult)) {
+      const {
+        reason,
+        expectedTotals: recalculatedTotals,
+        discountSource: recalculatedDiscountSource,
+        promotional: recalculatedPromotional,
+        checkoutPositions: recalculatedCheckoutPositions,
+      } = checkoutTransactionResult;
+
+      return {
+        code: 3,
+        reason,
+        expectedTotals: recalculatedTotals,
+        discountSource: recalculatedDiscountSource,
+        promotional: projectCheckoutPublicPromotional(recalculatedPromotional),
+        checkoutPositions: recalculatedCheckoutPositions,
+      };
+    }
+
+    const { order, refreshToken } = checkoutTransactionResult;
 
     if (user?.telegramId) {
       const message = user.lang === UserLangEnum.RU
@@ -345,7 +507,11 @@ export class OrderService extends BaseService {
       this.bullMQQueuesService.CDEKCreateDeliveryOrder(order);
     }
 
-    return { order, url, refreshToken };
+    return {
+      order: projectOrderForCheckoutResponse(order),
+      url,
+      refreshToken,
+    };
   };
 
   public updateStatus = async (params: ParamsIdInterface, { status }: Pick<OrderInterface, 'status'>, lang: UserLangEnum, options?: OrderOptionsInterface) => {
@@ -398,27 +564,43 @@ export class OrderService extends BaseService {
 
     const lang = user.lang;
 
-    if (!user.isAdmin && order.isPayment) {
-      throw new Error(lang === UserLangEnum.RU
-        ? `Заказ №${order.id} и статусом ${order.status} нельзя поменять на статус ${status}`
-        : `Order №${order.id} and status ${order.status} cannot be changed to status ${status}`);
-    }
+    const { cart, canceledNow } = await manager.transaction(async (entityManager) => {
+      const orderRepo = entityManager.getRepository(OrderEntity);
+      const lockedOrder = await orderRepo
+        .createQueryBuilder('order')
+        .where('order.id = :id', { id: order.id })
+        .setLock('pessimistic_write')
+        .getOne();
 
-    if (order.status === OrderStatusEnum.CANCELED) {
-      await this.redisService.delete(`checkOrderPayment_${order.id}`);
+      if (!lockedOrder || lockedOrder.status === OrderStatusEnum.CANCELED) {
+        return {
+          cart: await this.cartService.findMany(user, undefined, undefined, { manager: entityManager }),
+          canceledNow: false,
+        };
+      }
 
-      return { order, cart: await this.cartService.findMany(user) };
-    }
+      if (!user.isAdmin && lockedOrder.isPayment) {
+        throw new Error(lang === UserLangEnum.RU
+          ? `Заказ №${order.id} и статусом ${order.status} нельзя поменять на статус ${status}`
+          : `Order №${order.id} and status ${order.status} cannot be changed to status ${status}`);
+      }
 
-    const cart = await manager.transaction(async (entityManager) => {
-      const orderRepo = manager.getRepository(OrderEntity);
-
-      const newCart = await this.cartService.createMany(user, order.positions.map((position) => ({ ...position, id: undefined } as unknown as CartEntity)), { manager: entityManager });
+      const returnedLines = mergeReturnedItemCounts([], order.positions.map((position) => ({
+        itemId: position.item.id,
+        count: position.count,
+      })));
+      const newCart = await this.cartService.addReturnedItems(user, returnedLines, { manager: entityManager });
 
       await orderRepo.update(order.id, { status });
 
-      return newCart;
+      return { cart: newCart, canceledNow: true };
     });
+
+    if (!canceledNow) {
+      await this.redisService.delete(`checkOrderPayment_${order.id}`);
+
+      return { order, cart };
+    }
 
     await this.redisService.delete(`checkOrderPayment_${order.id}`);
 
@@ -514,5 +696,286 @@ export class OrderService extends BaseService {
       }
     });
     this.loggerService.info(this.TAG, 'Подписка на события Redis выполнена успешно');
+  };
+
+  /**
+   * Проверяет, что промокод можно применить к заказу
+   * @param promotionalEntity - промокод из базы
+   * @param promotionalName - имя для сообщения об ошибке
+   * @param user - покупатель
+   */
+  private assertPromotionalEligibleForCheckout = (
+    promotionalEntity: PromotionalEntity,
+    promotionalName: string,
+    user: PassportRequestInterface,
+  ): void => {
+    if (!isMoscowCalendarDayBetween(promotionalEntity.start, promotionalEntity.end) || !promotionalEntity.active) {
+      throw new Error(user.lang === UserLangEnum.RU
+        ? `Промокод "${promotionalName}" не активен или истёк`
+        : `Promo code "${promotionalName}" is not active or has expired`);
+    }
+  };
+
+  /**
+   * Проверяет промокод перед оформлением, включая акцию для новых покупателей
+   * @param promotionalEntity - промокод из базы
+   * @param promotionalName - имя для сообщения об ошибке
+   * @param user - покупатель
+   */
+  private assertPromotionalEligibleForCheckoutWithWelcome = async (
+    promotionalEntity: PromotionalEntity,
+    promotionalName: string,
+    user: PassportRequestInterface,
+  ): Promise<void> => {
+    if (promotionalEntity.name === process.env.NEXT_PUBLIC_PROMO && user?.phone) {
+      const fetchedUser = await this.userService.findOne({ phone: user.phone }, { withOrders: true });
+
+      if (fetchedUser?.orders.some((order) => order.isPayment)) {
+        throw new Error(user.lang === UserLangEnum.RU
+          ? `Промокод "${promotionalName}" не может быть использован`
+          : `Promo code "${promotionalName}" cannot be used`);
+      }
+    }
+
+    this.assertPromotionalEligibleForCheckout(promotionalEntity, promotionalName, user);
+  };
+
+  /**
+   * Проверяет ограничение промокода для новых покупателей
+   * @param promotionalName - имя промокода
+   * @param user - покупатель
+   */
+  private assertWelcomePromotionalForNewBuyer = async (
+    promotionalName: string,
+    user: PassportRequestInterface,
+  ): Promise<void> => {
+    if (promotionalName !== process.env.NEXT_PUBLIC_PROMO || !user?.phone) {
+      return;
+    }
+
+    const fetchedUser = await this.userService.findOne({ phone: user.phone }, { withOrders: true });
+
+    if (fetchedUser?.orders.some((order) => order.isPayment)) {
+      throw new Error(user.lang === UserLangEnum.RU
+        ? `Промокод "${promotionalName}" не может быть использован`
+        : `Promo code "${promotionalName}" cannot be used`);
+    }
+  };
+
+  /**
+   * Подгружает промокод в транзакции и при необходимости проверяет ограничения
+   * @param promotionalEntity - промокод, найденный до транзакции
+   * @param manager - менеджер транзакции
+   * @param user - покупатель
+   * @param strictValidation - бросать ошибку при недоступности промокода
+   * @returns промокод для расчёта или undefined для резерва при мягкой проверке
+   */
+  private resolveTransactionalPromotional = async (
+    promotionalEntity: PromotionalEntity,
+    manager: EntityManager,
+    user: PassportRequestInterface,
+    strictValidation: boolean,
+  ): Promise<PromotionalEntity | undefined> => {
+    const checkoutPromo = await this.promotionalService.findOne(
+      { id: promotionalEntity.id },
+      user.lang,
+      undefined,
+      { manager },
+    );
+
+    return this.validateTransactionalPromotional(
+      checkoutPromo,
+      user,
+      strictValidation,
+      await this.resolveExistingOrderUserId(user),
+    );
+  };
+
+  /**
+   * Загружает резервный промокод после расчёта комплекта
+   * @param promotionalId - id промокода из корзины
+   * @param manager - менеджер транзакции
+   * @param user - покупатель
+   * @param existingOrderUserId - id уже существующего пользователя
+   * @returns промокод для расчёта или undefined, если резерв недоступен
+   */
+  private resolveReservePromotionalById = async (
+    promotionalId: number,
+    manager: EntityManager,
+    user: PassportRequestInterface,
+    existingOrderUserId?: number,
+  ): Promise<PromotionalEntity | undefined> => {
+    const checkoutPromo = await this.promotionalService.findOneOptional({ id: promotionalId }, { manager });
+
+    if (!checkoutPromo) {
+      return undefined;
+    }
+
+    return this.validateTransactionalPromotional(
+      checkoutPromo,
+      user,
+      false,
+      existingOrderUserId,
+    );
+  };
+
+  /**
+   * Возвращает id покупателя без создания нового аккаунта
+   * @param user - данные из запроса оформления
+   * @returns id пользователя или undefined для нового гостя
+   */
+  private resolveExistingOrderUserId = async (
+    user: PassportRequestInterface,
+  ): Promise<number | undefined> => {
+    if (user.id) {
+      return user.id;
+    }
+
+    if (!user.phone) {
+      return undefined;
+    }
+
+    const existingUser = await this.userService.findOne({ phone: user.phone }, { withDeleted: true });
+
+    return existingUser?.id;
+  };
+
+  /**
+   * Проверяет активность промокода в транзакции без одноразового ограничения
+   * @param checkoutPromo - промокод из базы
+   * @param user - покупатель
+   * @param strictValidation - бросать ошибку при недоступности
+   * @param existingOrderUserId - id существующего пользователя для мягкой проверки одноразового кода
+   * @returns промокод или undefined
+   */
+  private validateTransactionalPromotional = async (
+    checkoutPromo: PromotionalEntity,
+    user: PassportRequestInterface,
+    strictValidation: boolean,
+    existingOrderUserId?: number,
+  ): Promise<PromotionalEntity | undefined> => {
+    const promoUnavailable = !isMoscowCalendarDayBetween(checkoutPromo.start, checkoutPromo.end)
+      || !checkoutPromo.active;
+
+    if (promoUnavailable) {
+      if (strictValidation) {
+        throw new Error(user.lang === UserLangEnum.RU
+          ? `Промокод "${checkoutPromo.name}" не активен или истёк`
+          : `Promo code "${checkoutPromo.name}" is not active or has expired`);
+      }
+
+      return undefined;
+    }
+
+    try {
+      await this.assertWelcomePromotionalForNewBuyer(checkoutPromo.name, user);
+
+      if (existingOrderUserId) {
+        await this.promotionalService.assertSingleUsePromotionalAvailable(
+          checkoutPromo,
+          existingOrderUserId,
+          user.lang,
+        );
+      }
+    } catch (error) {
+      if (strictValidation) {
+        throw error;
+      }
+
+      return undefined;
+    }
+
+    return checkoutPromo;
+  };
+
+  /**
+   * Готовит позиции заказа без скидок комплекта
+   * @param cart - строки корзины
+   * @returns позиции каталога
+   */
+  private mapCartToCatalogOrderPositions = (cart: CartItemInterface[]) => (
+    cart.map((value) => ({
+      count: value.count,
+      price: value.item.price,
+      discount: value.item.discount,
+      discountPrice: value.item.discountPrice,
+      catalogDiscountPrice: value.item.discountPrice,
+      kitDiscountAmount: 0,
+      kitId: null,
+      kitName: null,
+      kitDiscountPercent: null,
+      item: { id: value.item.id },
+    }))
+  );
+
+  /**
+   * Делит строки корзины по скидкам комплектов
+   * @param cart - отмеченные строки корзины
+   * @param manager - менеджер транзакции заказа
+   * @returns позиции заказа со снимком комплекта
+   */
+  private buildKitPositions = async (cart: CartItemInterface[], manager: EntityManager) => {
+    const kitRules = await this.kitService.findCalculationRulesForItemIds(cart.map(({ item }) => item.id), manager);
+    const quote = calculateKitDiscount(mapCartItemsToKitCartLines(cart), kitRules);
+
+    this.loggerService.info(this.TAG, `Скидка комплектов применена к ${quote.discounts.length} комплектам`);
+
+    const winningKits = quote.discounts.flatMap(({ kitId }) => {
+      const kit = kitRules.find((candidate) => candidate.id === kitId);
+
+      return kit ? [kit] : [];
+    });
+    const kitNameByIncludeItemId = new Map<number, string>();
+
+    cart.forEach(({ item }) => {
+      const winningIncludeKit = winningKits.find((kit) => (
+        itemMatchesKitInclude(item.id, item.group?.id ?? null, kit)
+      ));
+
+      if (winningIncludeKit) {
+        kitNameByIncludeItemId.set(item.id, winningIncludeKit.name);
+      }
+    });
+
+    const preparedPositions = quote.lines.flatMap((line) => {
+      const source = cart.find(({ item }) => item.id === line.itemId);
+      const includeKitName = kitNameByIncludeItemId.get(line.itemId) ?? null;
+
+      return line.parts.map((part) => ({
+        count: part.count,
+        price: part.price,
+        discount: source?.item.discount ?? 0,
+        discountPrice: part.discountPrice,
+        catalogDiscountPrice: part.catalogDiscountPrice,
+        kitDiscountAmount: part.kitDiscountAmount,
+        kitId: part.kitId,
+        kitName: part.kitDiscountAmount > 0 ? part.kitName : includeKitName,
+        kitDiscountPercent: part.kitDiscountAmount > 0 ? part.kitDiscountPercent : null,
+        item: { id: line.itemId },
+      }));
+    });
+    const kitNameByDiscountedItemId = new Map<number, string>();
+
+    preparedPositions.forEach((position) => {
+      const { kitName, kitDiscountPercent, item } = position;
+
+      if (kitName && kitDiscountPercent) {
+        kitNameByDiscountedItemId.set(item.id, kitName);
+      }
+    });
+
+    return preparedPositions.map((position) => {
+      const { kitName, item } = position;
+      const siblingKitName = kitNameByDiscountedItemId.get(item.id);
+
+      if (kitName || !siblingKitName) {
+        return position;
+      }
+
+      return {
+        ...position,
+        kitName: siblingKitName,
+      };
+    });
   };
 }

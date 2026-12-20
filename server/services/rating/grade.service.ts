@@ -11,6 +11,8 @@ import { UploadPathEnum } from '@server/utilities/enums/upload.path.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { CommentEntity } from '@server/db/entities/comment.entity';
 import { GradeEntity } from '@server/db/entities/grade.entity';
+import { OrderEntity } from '@server/db/entities/order.entity';
+import { OrderPositionEntity } from '@server/db/entities/order.position.entity';
 import { routes } from '@/routes';
 import { RedisKeyEnum } from '@server/types/db/enums/redis-key.enum';
 import type { SynchronizationCacheInterface } from '@server/types/db/synchronization-cache.interface';
@@ -266,6 +268,38 @@ export class GradeService extends BaseService {
     const created = await this.databaseService.getManager().transaction(async (manager) => {
       const gradeRepo = manager.getRepository(GradeEntity);
       const commentRepo = manager.getRepository(CommentEntity);
+      const position = await manager.getRepository(OrderPositionEntity).findOne({
+        where: { id: body.position?.id },
+        relations: { order: true, item: true },
+      });
+
+      if (position?.order?.id) {
+        await manager.getRepository(OrderEntity)
+          .createQueryBuilder('order')
+          .where('order.id = :orderId', { orderId: position.order.id })
+          .setLock('pessimistic_write')
+          .getOne();
+      }
+
+      if (position?.order?.id && position.item?.id) {
+        const reviewAlreadyExists = await manager.createQueryBuilder(GradeEntity, 'grade')
+          .setParameters({
+            orderId: position.order.id,
+            itemId: position.item.id,
+          })
+          .innerJoin('grade.position', 'reviewedPosition')
+          .innerJoin('reviewedPosition.order', 'reviewedOrder')
+          .innerJoin('reviewedPosition.item', 'reviewedItem')
+          .where('reviewedOrder.id = :orderId')
+          .andWhere('reviewedItem.id = :itemId')
+          .getExists();
+
+        if (reviewAlreadyExists) {
+          throw new Error(user.lang === UserLangEnum.RU
+            ? 'Отзыв на этот товар в заказе уже оставлен'
+            : 'A review for this item in the order has already been submitted');
+        }
+      }
 
       const grade = { ...body, user: { id: user.id } };
 

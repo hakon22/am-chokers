@@ -10,6 +10,7 @@ import moment from 'moment';
 import axios from 'axios';
 import Carousel from 'react-multi-carousel';
 import cn from 'classnames';
+import { isEmpty, isNil } from 'lodash';
 
 import { JsonLd } from '@/components/seo/JsonLd';
 import { GradeList } from '@/components/GradeList';
@@ -47,6 +48,12 @@ import productsSectionStyles from '@/themes/v2/components/home/ProductsSection.m
 import { booleanSchema } from '@server/utilities/convertation.params';
 import { useV2FooterNearViewport } from '@/hooks/useV2FooterNearViewport';
 import { useSeoLanguage, useSeoUserLang } from '@/utilities/resolveSeoLanguage';
+import { V2KitOffer } from '@/themes/v2/components/catalog/V2KitOffer';
+import { ProductKitDisplayForecastKindEnum } from '@/utilities/enums/product.kit.display.forecast.kind.enum';
+import { resolveProductKitDisplayPrice, resolvePromotedKitUnitPrice } from '@/utilities/order/resolveProductKitDisplayPrice';
+import type { ProductKitDisplayPricePartInterface } from '@/utilities/order/resolveProductKitDisplayPrice';
+import type { KitCartLine, KitRule } from '@/utilities/order/kitDiscount';
+import type { KitInterface } from '@/types/kit/Kit';
 import type { ItemInterface } from '@/types/item/Item';
 import type { PaginationEntityInterface, PaginationInterface } from '@/types/PaginationInterface';
 import type { ItemTranslateEntity } from '@server/db/entities/item.translate.entity';
@@ -57,7 +64,48 @@ const CART_ROW_STICKY_BAR_OFFSET = 0;
 const STICKY_BAR_FOOTER_ZONE_MOBILE = 128;
 const STICKY_BAR_FOOTER_ZONE_DESKTOP = 88;
 
-export const ProductPage = ({ item: fetchedItem, paginationParams }: { item: ItemInterface; paginationParams?: PaginationInterface; }) => {
+/**
+ * Возвращает ключ заголовка блока разбивки цены комплекта на карточке
+ * @param parts - видимые части расчёта
+ * @returns ключ локализации для заголовка
+ */
+const resolveKitPriceBreakdownTitleKey = (
+  parts: ProductKitDisplayPricePartInterface[],
+): 'kitCardBreakdownTitleCart' | 'kitCardBreakdownTitleForecast' | 'kitCardBreakdownTitleMixed' => {
+  const hasCurrent = parts.some((part) => !part.isForecast);
+  const hasForecast = parts.some((part) => part.isForecast);
+
+  if (hasCurrent && hasForecast) {
+    return 'kitCardBreakdownTitleMixed';
+  }
+
+  if (hasForecast) {
+    return 'kitCardBreakdownTitleForecast';
+  }
+
+  return 'kitCardBreakdownTitleCart';
+};
+
+/**
+ * Возвращает ключ подписи прогноза для строки разбивки цены
+ * @param part - часть цены на карточке
+ * @returns ключ локализации или null, если строка не прогнозная
+ */
+const resolveKitBreakdownForecastTagKey = (
+  part: ProductKitDisplayPricePartInterface,
+): 'kitCardBreakdownForecastAfterAdd' | 'kitCardBreakdownForecastIfAdd' | null => {
+  if (!part.isForecast) {
+    return null;
+  }
+
+  if (part.forecastKind === ProductKitDisplayForecastKindEnum.FULL_AFTER_ADD) {
+    return 'kitCardBreakdownForecastAfterAdd';
+  }
+
+  return 'kitCardBreakdownForecastIfAdd';
+};
+
+export const ProductPage = ({ item: fetchedItem, paginationParams, kits = [] }: { item: ItemInterface; paginationParams?: PaginationInterface; kits?: KitInterface[]; }) => {
   const { t } = useTranslation('translation', { keyPrefix: 'modules.cardItem' });
   const { t: tTryOn } = useTranslation('translation', { keyPrefix: 'modules.tryOn' });
   const { t: tSeo } = useTranslation('translation', { keyPrefix: 'seo' });
@@ -71,6 +119,9 @@ export const ProductPage = ({ item: fetchedItem, paginationParams }: { item: Ite
   const urlParams = useSearchParams();
   const editParams = urlParams.get('edit');
   const { token, favorites, isAdmin } = useAppSelector((state) => state.user);
+  const { cart } = useAppSelector((state) => state.cart);
+  const [kitCalculationRules, setKitCalculationRules] = useState<KitRule[]>([]);
+  const kitRulesRequestControllerRef = useRef<AbortController | null>(null);
   const lang = useUserLang();
   const { setIsSubmit } = useContext(SubmitContext);
   const { openAuthModal } = useContext(AuthModalContext);
@@ -81,6 +132,9 @@ export const ProductPage = ({ item: fetchedItem, paginationParams }: { item: Ite
   const languageCode = useSeoLanguage();
 
   const [item, setItem] = useState(fetchedItem);
+  const kitCalculationItemIds = useMemo(() => (
+    [...new Set([item.id, ...cart.map(({ item: cartItem }) => cartItem.id)])].sort((left, right) => left - right).join(',')
+  ), [cart, item.id]);
   const [isEdit, setEdit] = useState<boolean | undefined>();
   const [relatedGroupItems, setRelatedGroupItems] = useState<ItemInterface[]>([]);
   const [openSection, setOpenSection] = useState<string | null>('description');
@@ -159,6 +213,133 @@ export const ProductPage = ({ item: fetchedItem, paginationParams }: { item: Ite
   const discountPercent = price && discountPrice
     ? Math.round((discountPrice / price) * 100)
     : null;
+
+  const kitCartLines = useMemo((): KitCartLine[] => (
+    cart.map((cartItem) => ({
+      itemId: cartItem.item.id,
+      groupId: cartItem.item.group?.id ?? null,
+      price: cartItem.item.price,
+      discountPrice: cartItem.item.discountPrice,
+      count: cartItem.count,
+    }))
+  ), [cart]);
+
+  const kitDisplayPrice = useMemo(
+    () => resolveProductKitDisplayPrice(item, kitCalculationRules, kitCartLines),
+    [item, kitCalculationRules, kitCartLines],
+  );
+  const kitDisplayParts = useMemo(
+    () => kitDisplayPrice?.parts.filter((part) => part.forecastKind !== ProductKitDisplayForecastKindEnum.NEXT_UNIT) ?? [],
+    [kitDisplayPrice],
+  );
+
+  /**
+   * Подгружает компактные правила комплектов для карточки и корзины
+   */
+  useEffect(() => {
+    kitRulesRequestControllerRef.current?.abort();
+    if (!kitCalculationItemIds) {
+      setKitCalculationRules([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    kitRulesRequestControllerRef.current = controller;
+
+    axios.get<{ code: number; rules: KitRule[]; }>(routes.kit.findCalculationRules, {
+      params: { itemIds: kitCalculationItemIds },
+      signal: controller.signal,
+    })
+      .then(({ data }) => {
+        if (data.code === 1) {
+          setKitCalculationRules(data.rules ?? []);
+        }
+      })
+      .catch((error) => {
+        if (!axios.isCancel(error)) {
+          axiosErrorHandler(error, tToast);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [kitCalculationItemIds, tToast]);
+
+  const showcasePrice = price - discountPrice;
+  const itemInCart = useMemo(
+    () => cart.some((cartLine) => cartLine.item.id === item.id),
+    [cart, item.id],
+  );
+  const kitDisplayPartsInCart = useMemo(
+    () => kitDisplayParts.filter((part) => !part.isForecast),
+    [kitDisplayParts],
+  );
+  const promotedKitPrice = useMemo(
+    () => (itemInCart ? resolvePromotedKitUnitPrice(kitDisplayPartsInCart, showcasePrice) : null),
+    [itemInCart, kitDisplayPartsInCart, showcasePrice],
+  );
+  const displayedMainPrice = promotedKitPrice?.unitPayPrice ?? showcasePrice;
+  const displayedStrikePrice = promotedKitPrice
+    ? showcasePrice
+    : (discountPrice ? price : null);
+  const displayedBadgePercent = promotedKitPrice?.kitDiscountPercent ?? discountPercent;
+  const visibleKitDisplayParts = useMemo(() => {
+    if (!itemInCart || promotedKitPrice) {
+      return [];
+    }
+
+    return kitDisplayPartsInCart;
+  }, [itemInCart, promotedKitPrice, kitDisplayPartsInCart]);
+  const kitPriceBreakdownTitleKey = useMemo(
+    () => (isEmpty(visibleKitDisplayParts) ? null : resolveKitPriceBreakdownTitleKey(visibleKitDisplayParts)),
+    [visibleKitDisplayParts],
+  );
+  const kitPriceBreakdownCurrentParts = useMemo(
+    () => visibleKitDisplayParts.filter((part) => !part.isForecast),
+    [visibleKitDisplayParts],
+  );
+  const kitPriceBreakdownForecastParts = useMemo(
+    () => visibleKitDisplayParts.filter((part) => part.isForecast),
+    [visibleKitDisplayParts],
+  );
+  const showKitPriceBreakdownSubtitles = kitPriceBreakdownCurrentParts.length > 0
+    && kitPriceBreakdownForecastParts.length > 0;
+
+  /**
+   * Рисует одну строку разбивки цены комплекта под основной ценой
+   * @param part - часть расчёта комплекта
+   * @param rowIndex - индекс строки для ключа React
+   * @returns разметка строки списка
+   */
+  const renderKitPriceBreakdownRow = (part: ProductKitDisplayPricePartInterface, rowIndex: number) => {
+    const forecastTagKey = resolveKitBreakdownForecastTagKey(part);
+    const rowLabel = part.hasKitDiscount && part.kitName
+      ? t('kitCardBreakdownKit', { count: part.count, name: part.kitName })
+      : t('kitCardBreakdownRegular', { count: part.count });
+
+    return (
+      <li
+        key={`${part.kitName ?? 'unit'}-${part.unitPayPrice}-${rowIndex}`}
+        className={cn(styles.priceKitBreakdownRow, { [styles.priceKitBreakdownRowKit]: part.hasKitDiscount })}
+      >
+        <span className={styles.priceKitBreakdownLabel}>
+          {rowLabel}
+          {forecastTagKey ? (
+            <span className={styles.priceKitBreakdownForecastTag}>{t(forecastTagKey)}</span>
+          ) : null}
+        </span>
+        <span className={styles.priceKitBreakdownPrice}>
+          {t('price', { price: part.unitPayPrice })}
+        </span>
+        <span className={styles.priceKitBreakdownPercentSlot}>
+          {part.hasKitDiscount && !isNil(part.kitDiscountPercent) ? (
+            <span className={styles.priceKitBreakdownPercent}>−{part.kitDiscountPercent}%</span>
+          ) : null}
+        </span>
+      </li>
+    );
+  };
 
   const fetchRelatedGroupItems = useEffectEvent(async () => {
     if (!item.group?.id) {
@@ -343,7 +524,7 @@ export const ProductPage = ({ item: fetchedItem, paginationParams }: { item: Ite
             showNotice
             noticeShellClassName={styles.noticeShell}
             noticeClassName={styles.notice}
-            discountPercent={discountPercent}
+            discountPercent={displayedBadgePercent}
             showTryOnImageLabels={isAdmin}
           />
         </div>{/* /galleryCol */}
@@ -382,32 +563,59 @@ export const ProductPage = ({ item: fetchedItem, paginationParams }: { item: Ite
           </div>
 
           {/* Price */}
-          <div className={styles.priceRow}>
-            <span className={styles.priceGroup}>
-              <span className={styles.priceMain}>
-                {t('price', { price: discountPrice ? price - discountPrice : price })}
+          <div className={styles.priceBlock}>
+            <div className={styles.priceRow}>
+              <span className={styles.priceGroup}>
+                <span className={styles.priceMain}>
+                  {t('price', { price: displayedMainPrice })}
+                </span>
+                {!isNil(displayedStrikePrice) && displayedStrikePrice !== displayedMainPrice ? (
+                  <span className={styles.priceOld}>{t('price', { price: displayedStrikePrice })}</span>
+                ) : null}
               </span>
-              {discountPrice ? (
-                <span className={styles.priceOld}>{t('price', { price })}</span>
+              {displayedBadgePercent ? (
+                <span className={styles.priceBadge}>−{displayedBadgePercent}%</span>
               ) : null}
-            </span>
-            {discountPrice && discountPercent ? (
-              <span className={styles.priceBadge}>−{discountPercent}%</span>
-            ) : null}
-            {/* Mobile: rating inline next to price */}
-            <div className={styles.mobileRatingInline}>
-              <Rate disabled allowHalf count={isMobile && discountPrice ? 1 : undefined} value={grade} />
-              <strong>{grade}</strong>
-              <span className={styles.ratingDot}>·</span>
-              {gradeCount > 0 ? (
-                <button className={styles.ratingLink} onClick={() => scrollToElement('grades', 120)} type="button">
-                  {t('grades.gradeCount', { count: gradeCount })}
-                </button>
-              ) : (
-                <span className={styles.ratingEmpty}>{t('grades.gradeCount', { count: 0 })}</span>
-              )}
+              {/* Mobile: rating inline next to price */}
+              <div className={styles.mobileRatingInline}>
+                <Rate disabled allowHalf count={isMobile && discountPrice ? 1 : undefined} value={grade} />
+                <strong>{grade}</strong>
+                <span className={styles.ratingDot}>·</span>
+                {gradeCount > 0 ? (
+                  <button className={styles.ratingLink} onClick={() => scrollToElement('grades', 120)} type="button">
+                    {t('grades.gradeCount', { count: gradeCount })}
+                  </button>
+                ) : (
+                  <span className={styles.ratingEmpty}>{t('grades.gradeCount', { count: 0 })}</span>
+                )}
+              </div>
             </div>
+            {kitPriceBreakdownTitleKey ? (
+              <div className={styles.priceKitBreakdown}>
+                <p className={styles.priceKitBreakdownTitle}>{t(kitPriceBreakdownTitleKey)}</p>
+                {showKitPriceBreakdownSubtitles ? (
+                  <p className={styles.priceKitBreakdownSubtitle}>{t('kitCardBreakdownSubtitleNow')}</p>
+                ) : null}
+                {kitPriceBreakdownCurrentParts.length > 0 ? (
+                  <ul className={styles.priceKitBreakdownList}>
+                    {kitPriceBreakdownCurrentParts.map((part, partIndex) => renderKitPriceBreakdownRow(part, partIndex))}
+                  </ul>
+                ) : null}
+                {showKitPriceBreakdownSubtitles ? (
+                  <p className={styles.priceKitBreakdownSubtitle}>{t('kitCardBreakdownSubtitleIfAdd')}</p>
+                ) : null}
+                {kitPriceBreakdownForecastParts.length > 0 ? (
+                  <ul className={styles.priceKitBreakdownList}>
+                    {kitPriceBreakdownForecastParts.map((part, partIndex) => (
+                      renderKitPriceBreakdownRow(part, partIndex + kitPriceBreakdownCurrentParts.length)
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
           </div>
+
+          <V2KitOffer kits={kits} item={item} />
 
           {/* Stock */}
           <div className={styles.stockRow}>

@@ -107,6 +107,7 @@ const Page = ({ path }: ProfilePathPropsInterface) => {
               { key: routes.page.admin.newItem, label: <Button className="button-link text-start fs-6" href={routes.page.admin.newItem} classNames={{ content: 'fw-300' }}>{tMenu('menu.admin.items.newItem')}</Button>, showArrow: false, collapsible: 'disabled' },
               { key: routes.page.admin.itemGroupsControl, label: <Button className="button-link text-start fs-6" href={routes.page.admin.itemGroupsControl} classNames={{ content: 'fw-300' }}>{tMenu('menu.admin.items.itemGroups')}</Button>, showArrow: false, collapsible: 'disabled' },
               { key: routes.page.admin.itemCollectionsControl, label: <Button className="button-link text-start fs-6" href={routes.page.admin.itemCollectionsControl} classNames={{ content: 'fw-300' }}>{tMenu('menu.admin.items.itemCollections')}</Button>, showArrow: false, collapsible: 'disabled' },
+              { key: routes.page.admin.kits, label: <Button className="button-link text-start fs-6" href={routes.page.admin.kits} classNames={{ content: 'fw-300' }}>{tMenu('menu.admin.items.kits')}</Button>, showArrow: false, collapsible: 'disabled' },
               { key: routes.page.admin.itemList, label: <Button className="button-link text-start fs-6" href={routes.page.admin.itemList} classNames={{ content: 'fw-300' }}>{tMenu('menu.admin.items.itemList')}</Button>, showArrow: false, collapsible: 'disabled' },
             ]}
           /> },
@@ -147,6 +148,7 @@ const Page = ({ path }: ProfilePathPropsInterface) => {
           { key: routes.page.admin.newItem, label: <Link href={routes.page.admin.newItem}>{tMenu('menu.admin.items.newItem')}</Link> },
           { key: routes.page.admin.itemGroupsControl, label: <Link href={routes.page.admin.itemGroupsControl}>{tMenu('menu.admin.items.itemGroups')}</Link> },
           { key: routes.page.admin.itemCollectionsControl, label: <Link href={routes.page.admin.itemCollectionsControl}>{tMenu('menu.admin.items.itemCollections')}</Link> },
+          { key: routes.page.admin.kits, label: <Link href={routes.page.admin.kits}>{tMenu('menu.admin.items.kits')}</Link> },
           { key: routes.page.admin.itemList, label: <Link href={routes.page.admin.itemList}>{tMenu('menu.admin.items.itemList')}</Link> },
         ] },
         { key: 'reports', label: tMenu('menu.admin.reports.title'), children: [

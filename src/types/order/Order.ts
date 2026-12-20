@@ -5,7 +5,12 @@ import type { OrderEntity } from '@server/db/entities/order.entity';
 import type { OmitBase } from '@/types/OmitBase';
 import type { PaginationQueryInterface } from '@server/types/pagination.query.interface';
 import type { CartItemInterface } from '@/types/cart/Cart';
+import type { CheckoutPublicPositionInterface } from '@/utilities/order/checkoutPublicPositions';
+import type { CheckoutPublicPromotionalInterface } from '@/utilities/promotional/projectCheckoutPublicPromotional';
 import type { PromotionalInterface } from '@/types/promotional/PromotionalInterface';
+import type { CheckoutRecalculationReasonEnum } from '@server/types/order/enums/checkout.recalculation.reason.enum';
+import type { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
+import type { CheckoutExpectedTotalsInterface } from '@/utilities/order/resolveCheckoutSettlement';
 import type { UserInterface } from '@/types/user/User';
 import type { RussianPostDeliveryDataInterface } from '@server/types/delivery/russian.post.delivery.interface';
 
@@ -45,5 +50,17 @@ export interface CreateOrderInterface {
   delivery: CreateDeliveryInterface;
   user: Pick<UserInterface, 'name' | 'phone' | 'lang'>;
   comment?: string;
+  discountSource?: OrderDiscountSourceEnum;
+  expectedTotals?: CheckoutExpectedTotalsInterface;
 }
 
+export interface CheckoutRecalculationResponseInterface {
+  code: 3;
+  reason: CheckoutRecalculationReasonEnum;
+  expectedTotals: CheckoutExpectedTotalsInterface;
+  discountSource: OrderDiscountSourceEnum | null;
+  /** Акция, по которой сервер посчитал суммы пересчёта */
+  promotional?: CheckoutPublicPromotionalInterface | null;
+  /** Разбивка выбранного варианта скидки для отображения в корзине */
+  checkoutPositions?: CheckoutPublicPositionInterface[];
+}

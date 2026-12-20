@@ -35,6 +35,7 @@ export class SingleUsePromotionalOrderService extends BaseService {
         .update()
         .set({
           promotional: () => 'NULL',
+          discountSource: () => 'NULL',
           deliveryPrice: () => `
             CASE
               WHEN "order"."delivery_price" > 0 THEN "order"."delivery_price"
@@ -76,7 +77,10 @@ export class SingleUsePromotionalOrderService extends BaseService {
           paidOrderId,
         })
         .update()
-        .set({ promotional: () => 'NULL' })
+        .set({
+          promotional: () => 'NULL',
+          discountSource: () => 'NULL',
+        })
         .where('"order"."user_id" = :userId')
         .andWhere('"order"."promotional_id" = :promotionalId')
         .andWhere('"order"."status" = :orderStatus')

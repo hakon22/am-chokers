@@ -3,7 +3,11 @@ import { createSlice, createAsyncThunk, createEntityAdapter, type PayloadAction 
 
 import { routes } from '@/routes';
 import { axiosSessionConfig } from '@/utilities/axiosSessionConfig';
-import type { CreateOrderInterface, OrderInterface } from '@/types/order/Order';
+import type {
+  CheckoutRecalculationResponseInterface,
+  CreateOrderInterface,
+  OrderInterface,
+} from '@/types/order/Order';
 import type { InitialState } from '@/types/InitialState';
 import type { RootState } from '@/slices';
 import type { GradeFormInterface } from '@/types/order/Grade';
@@ -15,6 +19,8 @@ export interface OrderResponseInterface {
   code: number;
   order: OrderInterface;
 }
+
+export type CreateOrderThunkResponse = OrderResponseInterface | CheckoutRecalculationResponseInterface;
 
 export const orderAdapter = createEntityAdapter<OrderInterface>();
 
@@ -32,9 +38,9 @@ export const fetchOrders = createAsyncThunk(
 
 export const createOrder = createAsyncThunk(
   'order/createOrder',
-  async ({ cart, promotional, delivery, comment, user }: CreateOrderInterface, { rejectWithValue }) => {
+  async (orderPayload: CreateOrderInterface, { rejectWithValue }) => {
     try {
-      const response = await axios.post<OrderResponseInterface>(routes.order.createOne, { cart, promotional, delivery, comment, user }, axiosSessionConfig);
+      const response = await axios.post<CreateOrderThunkResponse>(routes.order.createOne, orderPayload, axiosSessionConfig);
       return response.data;
     } catch (e: any) {
       return rejectWithValue(e.response.data);
@@ -132,7 +138,7 @@ const orderSlice = createSlice({
         state.error = null;
       })
       .addCase(createOrder.fulfilled, (state, { payload }) => {
-        if (payload.code === 1) {
+        if (payload.code === 1 && 'order' in payload) {
           orderAdapter.addOne(state, payload.order);
         }
         state.loadingStatus = 'finish';

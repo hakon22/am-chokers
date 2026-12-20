@@ -33,7 +33,7 @@ export const booleanSchema = yup
   .optional();
 
 export const queryOptionalSchema = userOptionalParamsSchema.concat(yup.object().shape({
-  withDeleted: booleanSchema,
+  withDeleted: booleanSchema.default(false),
   withUser: booleanSchema,
 }));
 
@@ -56,6 +56,52 @@ export const paramsIdSchema = yup.object().shape({
     .number()
     .transform((value) => +value)
     .required(),
+});
+
+export const kitTreeQuerySchema = yup.object().shape({
+  groupId: yup
+    .number()
+    .transform((value) => +value)
+    .positive()
+    .optional(),
+  search: yup
+    .string()
+    .trim()
+    .transform((value: string) => value || undefined)
+    .optional(),
+  itemIds: yup
+    .array()
+    .of(yup.number().integer().positive().required())
+    .transform((_value, originalValue) => {
+      if (_.isNil(originalValue) || originalValue === '') {
+        return undefined;
+      }
+
+      const rawValues = Array.isArray(originalValue) ? originalValue : String(originalValue).split(',');
+
+      return rawValues
+        .map((entry) => String(entry).trim())
+        .filter(Boolean);
+    })
+    .optional(),
+});
+
+export const kitItemsQuerySchema = yup.object().shape({
+  itemIds: yup
+    .array()
+    .of(yup.number().integer().positive().required())
+    .transform((_value, originalValue) => {
+      if (_.isNil(originalValue) || originalValue === '') {
+        return [];
+      }
+
+      const rawValues = Array.isArray(originalValue) ? originalValue : String(originalValue).split(',');
+
+      return rawValues
+        .map((entry) => String(entry).trim())
+        .filter(Boolean);
+    })
+    .default([]),
 });
 
 export const queryPaginationSchema = yup.object().shape({
@@ -161,6 +207,7 @@ export const queryItemsParams = queryPaginationWithParams.concat(
   yup.object().shape({
     groupCode: yup.string().optional(),
     groupIds: catalogIdQueryArraySchema,
+    itemIds: catalogIdQueryArraySchema,
     collectionIds: catalogIdQueryArraySchema,
     compositionIds: catalogIdQueryArraySchema,
     colorIds: catalogIdQueryArraySchema,

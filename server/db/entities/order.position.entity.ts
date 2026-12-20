@@ -66,6 +66,20 @@ export class OrderPositionEntity extends BaseEntity {
   })
   public discountPrice: number;
 
+  /** Название комплекта в снимке позиции */
+  @Column('character varying', {
+    nullable: true,
+    name: 'kit_name',
+  })
+  public kitName: string | null;
+
+  /** Процент скидки комплекта в снимке позиции */
+  @Column('int', {
+    nullable: true,
+    name: 'kit_discount_percent',
+  })
+  public kitDiscountPercent: number | null;
+
   /** Количество */
   @Column('int')
   public count: number;

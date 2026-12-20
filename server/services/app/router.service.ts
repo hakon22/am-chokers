@@ -11,6 +11,7 @@ import { ItemGroupRoute } from '@server/routes/item/item.group.route';
 import { ItemCollectionRoute } from '@server/routes/item/item.collection.route';
 import { OrderRoute } from '@server/routes/order/order.route';
 import { PromotionalRoute } from '@server/routes/promotional/promotional.route';
+import { KitRoute } from '@server/routes/kit/kit.route';
 import { GradeRoute } from '@server/routes/rating/grade.route';
 import { StorageRoute } from '@server/routes/storage/storage.route';
 import { CompositionRoute } from '@server/routes/composition/composition.route';
@@ -32,6 +33,7 @@ export class RouterService extends BaseRouter {
   private readonly itemCollectionRoute = Container.get(ItemCollectionRoute);
   private readonly orderRoute = Container.get(OrderRoute);
   private readonly promotionalRoute = Container.get(PromotionalRoute);
+  private readonly kitRoute = Container.get(KitRoute);
   private readonly gradeRoute = Container.get(GradeRoute);
   private readonly storageRoute = Container.get(StorageRoute);
   private readonly compositionRoute = Container.get(CompositionRoute);
@@ -54,6 +56,7 @@ export class RouterService extends BaseRouter {
     this.itemCollectionRoute,
     this.orderRoute,
     this.promotionalRoute,
+    this.kitRoute,
     this.gradeRoute,
     this.storageRoute,
     this.compositionRoute,

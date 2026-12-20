@@ -93,6 +93,7 @@ const AdminBottomSheet = ({ t, open, onClose }: { t: (key: string) => string; op
     { label: t('menu.admin.items.newItem'),             href: routes.page.admin.newItem },
     { label: t('menu.admin.items.itemGroups'),          href: routes.page.admin.itemGroupsControl },
     { label: t('menu.admin.items.itemCollections'),     href: routes.page.admin.itemCollectionsControl },
+    { label: t('menu.admin.items.kits'),                href: routes.page.admin.kits },
     { label: t('menu.admin.items.itemList'),            href: routes.page.admin.itemList },
   ];
 
@@ -172,6 +173,7 @@ const AdminSection = ({ t }: { t: (key: string) => string; }) => {
     { label: t('menu.admin.items.newItem'),             href: routes.page.admin.newItem },
     { label: t('menu.admin.items.itemGroups'),          href: routes.page.admin.itemGroupsControl },
     { label: t('menu.admin.items.itemCollections'),     href: routes.page.admin.itemCollectionsControl },
+    { label: t('menu.admin.items.kits'),                href: routes.page.admin.kits },
     { label: t('menu.admin.items.itemList'),            href: routes.page.admin.itemList },
   ];
 

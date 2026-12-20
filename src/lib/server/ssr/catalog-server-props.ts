@@ -13,6 +13,7 @@ interface CatalogRouteParamsInterface {
 
 interface CatalogRouteQueryInterface {
   groupIds?: CatalogIdQueryValue;
+  itemIds?: CatalogIdQueryValue;
   collectionIds?: CatalogIdQueryValue;
   compositionIds?: CatalogIdQueryValue;
   colorIds?: CatalogIdQueryValue;

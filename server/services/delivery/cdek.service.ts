@@ -10,7 +10,7 @@ import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues
 import { DeliveryCredentialsEntity } from '@server/db/entities/delivery.credentials.entity';
 import { DeliveryEntity } from '@server/db/entities/delivery.entity';
 import { OrderEntity } from '@server/db/entities/order.entity';
-import { getPositionAmount } from '@/utilities/order/getOrderPrice';
+import { buildCdekOrderPackageItems } from '@/utilities/order/buildCdekOrderPackageItems';
 import { CDEKDeliveryTranslateStatus } from '@server/types/delivery/cdek/enums/cdek-delivery-translate.status';
 import { DeliveryTypeEnum } from '@server/types/delivery/enums/delivery.type.enum';
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
@@ -360,7 +360,7 @@ export class CDEKService extends BaseService {
 
   public createOrder = async (order: OrderEntity): Promise<void> => {
     try {
-      const positionsAmount = getPositionAmount(order);
+      const packageItems = buildCdekOrderPackageItems(order);
 
       const body: CDEKCreateOrderFormInterface = {
         type: 1,
@@ -376,31 +376,32 @@ export class CDEKService extends BaseService {
         },
         packages: [{
           number: order.id.toString(),
-          items: order.positions.map<CDEKItemsRequestInterface>((position) => ({
-            name: position.item.translations.find(({ lang }) => lang === UserLangEnum.RU)?.name as string,
-            name_i18n: position.item.translations.find(({ lang }) => lang === UserLangEnum.EN)?.name as string,
-            ware_key: position.item.id.toString(),
-            payment: {
-              value: 0,
-            },
-            weight: 50,
-            weight_gross: 50,
-            amount: position.count,
-            brand: 'AMChokers',
-            country_code: 'RU',
-            wifi_gsm: false,
-            url: [process.env.NEXT_PUBLIC_PRODUCTION_HOST, 'catalog', position.item.group.code, position.item.translateName].join('/'),
-            cost: positionsAmount[position.id],
-            feacn_code: '7117190000',
-            used: false,
-          })),
-          ...order.positions.reduce((acc) => {
-            acc.width += 20;
-            acc.height += 20;
-            acc.length += 20;
-            acc.weight += 50;
-            return acc;
-          }, { width: 0, height: 0, length: 0, weight: 0 } as { width: number; height: number; length: number; weight: number; }),
+          items: packageItems.items.map<CDEKItemsRequestInterface>((row) => {
+            const { item } = order.positions[row.positionIndex];
+
+            return {
+              name: item.translations.find(({ lang }) => lang === UserLangEnum.RU)?.name as string,
+              name_i18n: item.translations.find(({ lang }) => lang === UserLangEnum.EN)?.name as string,
+              ware_key: item.id.toString(),
+              payment: {
+                value: 0,
+              },
+              weight: row.weight,
+              weight_gross: row.weightGross,
+              amount: row.amount,
+              brand: 'AMChokers',
+              country_code: 'RU',
+              wifi_gsm: false,
+              url: [process.env.NEXT_PUBLIC_PRODUCTION_HOST, 'catalog', item.group.code, item.translateName].join('/'),
+              cost: row.cost,
+              feacn_code: '7117190000',
+              used: false,
+            };
+          }),
+          width: packageItems.packageDimensionUnits * 20,
+          height: packageItems.packageDimensionUnits * 20,
+          length: packageItems.packageDimensionUnits * 20,
+          weight: packageItems.packageWeightGrams,
         }],
         ...(order.delivery.countryCode !== 'RU'
           ? {

@@ -9,6 +9,7 @@ import { makeOrder, makePosition, makePromotional } from '@tests/order/getOrderP
 import { DeliveryTypeEnum } from '@server/types/delivery/enums/delivery.type.enum';
 import { DEFAULT_SHIPPING_RATE_RUB } from '@shared/delivery-config';
 import { routes } from '@/routes';
+import { CheckoutRecalculationReasonEnum } from '@server/types/order/enums/checkout.recalculation.reason.enum';
 import { getOrderPrice } from '@/utilities/order/getOrderPrice';
 import { V2CartPage } from '@/themes/v2/components/cart/V2CartPage';
 
@@ -52,14 +53,22 @@ vi.mock('@/hooks/useCartItem', () => ({
 vi.mock('axios', () => {
   const get = vi.fn();
   const post = vi.fn();
+  const isCancel = vi.fn((error: unknown) => (
+    typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: string; }).code === 'ERR_CANCELED'
+  ));
 
   return {
     default: {
       get,
       post,
+      isCancel,
     },
     get,
     post,
+    isCancel,
   };
 });
 
@@ -68,6 +77,7 @@ vi.mock('@/utilities/toast', () => ({
 }));
 
 const mockedAxiosGet = vi.mocked(axios.get);
+const mockedAxiosPost = vi.mocked(axios.post);
 
 const deliveryListResponse = {
   code: 1,
@@ -81,6 +91,25 @@ const deliveryListResponse = {
       translations: [{ lang: 'ru', name: 'Самовывоз' }],
     },
   ],
+};
+
+/**
+ * Настраивает ответы каталога, доставки и промокода для корзины без комплектов
+ * @param promotional - промокод, доступный в сценарии
+ */
+const mockCartRequests = (promotional: ReturnType<typeof makePromotional>) => {
+  mockedAxiosGet.mockImplementation((url: string) => {
+    if (url === routes.kit.findForItems || url === routes.kit.findCalculationRules) {
+      return Promise.resolve({ data: { code: 1, kits: [], rules: [] } });
+    }
+    if (url === routes.delivery.findMany) {
+      return Promise.resolve({ data: deliveryListResponse });
+    }
+    if (url === routes.promotional.findOneByName) {
+      return Promise.resolve({ data: { code: 1, promotional } });
+    }
+    return Promise.reject(new Error(`Unexpected GET ${url}`));
+  });
 };
 
 /**
@@ -153,20 +182,7 @@ describe('V2CartPage totals', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (window as any).YaDelivery = { createWidget: vi.fn() };
-    mockedAxiosGet.mockImplementation((url: string) => {
-      if (url === routes.delivery.findMany) {
-        return Promise.resolve({ data: deliveryListResponse });
-      }
-      if (url === routes.promotional.findOneByName) {
-        return Promise.resolve({
-          data: {
-            code: 1,
-            promotional: makePromotional({ discount: 1000, items: [{ id: 10 }], name: 'MINUS1000' }),
-          },
-        });
-      }
-      return Promise.reject(new Error(`Unexpected GET ${url}`));
-    });
+    mockCartRequests(makePromotional({ discount: 1000, items: [{ id: 10 }], name: 'MINUS1000' }));
   });
 
   afterEach(() => {
@@ -204,20 +220,7 @@ describe('V2CartPage totals', () => {
   });
 
   it('K3: free delivery promo shows free delivery line and goods-only total', async () => {
-    mockedAxiosGet.mockImplementation((url: string) => {
-      if (url === routes.delivery.findMany) {
-        return Promise.resolve({ data: deliveryListResponse });
-      }
-      if (url === routes.promotional.findOneByName) {
-        return Promise.resolve({
-          data: {
-            code: 1,
-            promotional: makePromotional({ freeDelivery: true, name: 'FREEDEL' }),
-          },
-        });
-      }
-      return Promise.reject(new Error(`Unexpected GET ${url}`));
-    });
+    mockCartRequests(makePromotional({ freeDelivery: true, name: 'FREEDEL' }));
 
     const { container } = renderV2CartPage(<V2CartPage />, {
       cartItems: [makeCartItem({ itemId: 10, price: 4000 })],
@@ -262,24 +265,158 @@ describe('V2CartPage totals', () => {
     await selectDeliveryWithAddress(user, 'Самовывоз', container);
 
     const deliveryRow = screen.getByText('Доставка').closest('div');
-    expect(within(deliveryRow as HTMLElement).getByText('0 ₽')).toBeInTheDocument();
+    expect(within(deliveryRow as HTMLElement).getByText('Бесплатно')).toBeInTheDocument();
   });
 
-  it('K6: buy two get one promo matches getOrderPrice', async () => {
-    mockedAxiosGet.mockImplementation((url: string) => {
-      if (url === routes.delivery.findMany) {
-        return Promise.resolve({ data: deliveryListResponse });
+  it('K8: keeps confirmed quote after server quantity sync and confirms on second POST', async () => {
+    mockCartRequests(makePromotional({ discount: 0, items: [{ id: 10 }], name: 'NONE' }));
+    let checkoutAttempts = 0;
+    mockedAxiosPost.mockImplementation((url, body) => {
+      if (url !== routes.order.createOne) {
+        return Promise.reject(new Error(`Unexpected POST ${url}`));
       }
-      if (url === routes.promotional.findOneByName) {
+
+      checkoutAttempts += 1;
+      const orderPayload = body as { expectedTotals?: { payableKopecks: number; }; };
+
+      if (checkoutAttempts === 1) {
         return Promise.resolve({
           data: {
-            code: 1,
-            promotional: makePromotional({ buyTwoGetOne: true, name: 'B21' }),
+            code: 3,
+            reason: CheckoutRecalculationReasonEnum.CHECKOUT_TOTAL_CHANGED,
+            discountSource: null,
+            expectedTotals: {
+              payableKopecks: 800000,
+              goodsKopecks: 800000,
+              deliveryKopecks: 0,
+            },
+            checkoutPositions: [{
+              itemId: 10,
+              count: 2,
+              price: 4000,
+              discountPrice: 0,
+              catalogDiscountPrice: 0,
+              kitDiscountAmount: 0,
+              kitId: null,
+              kitName: null,
+              kitDiscountPercent: null,
+            }],
           },
         });
       }
-      return Promise.reject(new Error(`Unexpected GET ${url}`));
+
+      expect(orderPayload.expectedTotals?.payableKopecks).toBe(800000);
+      return Promise.resolve({
+        data: {
+          code: 1,
+          url: '/payment/test',
+          order: { discountSource: null },
+        },
+      });
     });
+
+    const { container } = renderV2CartPage(<V2CartPage />, {
+      cartItems: [makeCartItem({ id: 'cart-row-10', itemId: 10, price: 4000, count: 1 })],
+    });
+    const user = userEvent.setup();
+
+    await selectDeliveryWithAddress(user, 'Яндекс Доставка', container);
+
+    const consentCheckbox = screen.getByRole('checkbox', { name: /персональных данных/i });
+    await user.click(consentCheckbox);
+
+    const payButton = () => screen.getByRole('button', { name: 'Оплатить заказ' });
+
+    await waitFor(() => {
+      expect(payButton()).toBeEnabled();
+    });
+
+    await user.click(payButton());
+
+    await waitFor(() => {
+      expect(checkoutAttempts).toBe(1);
+      expect(getTotalPriceText(container)).toBe('8000 ₽');
+    });
+
+    await user.click(payButton());
+
+    await waitFor(() => {
+      expect(checkoutAttempts).toBe(2);
+    });
+  });
+
+  it('K7: confirms server recalculation on the second checkout POST', async () => {
+    mockCartRequests(makePromotional({ discount: 0, items: [{ id: 10 }], name: 'NONE' }));
+    let checkoutAttempts = 0;
+    mockedAxiosPost.mockImplementation((url, body) => {
+      if (url !== routes.order.createOne) {
+        return Promise.reject(new Error(`Unexpected POST ${url}`));
+      }
+
+      checkoutAttempts += 1;
+      const orderPayload = body as { expectedTotals?: { payableKopecks: number; }; };
+
+      if (checkoutAttempts === 1) {
+        return Promise.resolve({
+          data: {
+            code: 3,
+            reason: CheckoutRecalculationReasonEnum.CHECKOUT_TOTAL_CHANGED,
+            discountSource: null,
+            expectedTotals: {
+              payableKopecks: 400000,
+              goodsKopecks: 400000,
+              deliveryKopecks: 0,
+            },
+          },
+        });
+      }
+
+      expect(orderPayload.expectedTotals?.payableKopecks).toBe(400000);
+      expect(orderPayload).toMatchObject({
+        discountSource: undefined,
+        promotional: undefined,
+      });
+      return Promise.resolve({
+        data: {
+          code: 1,
+          url: '/payment/test',
+          order: { discountSource: null },
+        },
+      });
+    });
+
+    const { container } = renderV2CartPage(<V2CartPage />, {
+      cartItems: [makeCartItem({ itemId: 10, price: 4000 })],
+    });
+    const user = userEvent.setup();
+
+    await selectDeliveryWithAddress(user, 'Яндекс Доставка', container);
+
+    const consentCheckbox = screen.getByRole('checkbox', { name: /персональных данных/i });
+    await user.click(consentCheckbox);
+
+    const payButton = () => screen.getByRole('button', { name: 'Оплатить заказ' });
+
+    await waitFor(() => {
+      expect(payButton()).toBeEnabled();
+    });
+
+    await user.click(payButton());
+
+    await waitFor(() => {
+      expect(checkoutAttempts).toBe(1);
+      expect(getTotalPriceText(container)).toBe('4000 ₽');
+    });
+
+    await user.click(payButton());
+
+    await waitFor(() => {
+      expect(checkoutAttempts).toBe(2);
+    });
+  });
+
+  it('K6: buy two get one promo matches getOrderPrice', async () => {
+    mockCartRequests(makePromotional({ buyTwoGetOne: true, name: 'B21' }));
 
     const { container } = renderV2CartPage(<V2CartPage />, {
       cartItems: [

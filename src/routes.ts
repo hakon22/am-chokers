@@ -1,4 +1,4 @@
-export const serverHost = process.env.NODE_ENV === 'production' && process.env.DB !== 'LOCAL' ? process.env.NEXT_PUBLIC_PRODUCTION_HOST : `${process.env.NEXT_PUBLIC_SERVER_HOST}` || `http://192.168.0.103:${process.env.NEXT_PUBLIC_PORT ?? 3001}`;
+export const serverHost = process.env.NODE_ENV === 'production' && process.env.DB !== 'LOCAL' ? process.env.NEXT_PUBLIC_PRODUCTION_HOST : `${process.env.NEXT_PUBLIC_SERVER_HOST}` || `http://192.168.0.219:${process.env.NEXT_PUBLIC_PORT ?? 3001}`;
 const apiPath = process.env.NEXT_PUBLIC_API_PATH ?? '/api';
 
 interface ServerClientInterface {
@@ -43,6 +43,7 @@ export const routes = {
       allOrders: [adminPath, 'orders'].join('/'),
       moderationOfReview: [adminPath, 'reviews'].join('/'),
       promotionalCodes: [adminPath, 'promotionals'].join('/'),
+      kits: [adminPath, 'kits'].join('/'),
       compositionsControl: [adminPath, 'compositions'].join('/'),
       colorsControl: [adminPath, 'colors'].join('/'),
       cartReport: [adminPath, 'reports', 'cart'].join('/'),
@@ -195,6 +196,19 @@ export const routes = {
   comment: {
     createOne: [apiPath, 'comment', 'add'].join('/'),
     deleteOne: (id?: number) => [apiPath, 'comment', id ?? ':id', 'delete'].join('/'),
+  },
+
+  // kit
+  kit: {
+    findForItems: [apiPath, 'kit', 'for-items'].join('/'),
+    findCalculationRules: [apiPath, 'kit', 'calculation-rules'].join('/'),
+    findTree: [apiPath, 'kit', 'tree'].join('/'),
+    createOne: [apiPath, 'kit', 'add'].join('/'),
+    findOne: (id?: number) => [apiPath, 'kit', id ?? ':id'].join('/'),
+    findMany: [apiPath, 'kit', 'getAll'].join('/'),
+    updateOne: (id?: number) => [apiPath, 'kit', id ?? ':id', 'update'].join('/'),
+    restoreOne: (id?: number) => [apiPath, 'kit', id ?? ':id', 'restore'].join('/'),
+    deleteOne: (id?: number) => [apiPath, 'kit', id ?? ':id', 'delete'].join('/'),
   },
 
   // promotional

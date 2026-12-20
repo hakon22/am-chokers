@@ -85,6 +85,7 @@ export class CartService extends BaseService {
         ])
         .leftJoin('item.group', 'group')
         .addSelect([
+          'group.id',
           'group.code',
         ])
         .leftJoin('group.translations', 'groupTranslations')
@@ -115,20 +116,49 @@ export class CartService extends BaseService {
   };
 
   public createOne = async (user: NullableParamsIdInterface | null, body: CartEntity, options?: { manager?: EntityManager; yclid?: string; }) => {
-    const manager = options?.manager || this.databaseService.getManager();
+    const runCreate = async (manager: EntityManager) => {
+      const itemId = body.item.id;
 
-    const cartRepo = manager.getRepository(CartEntity);
+      await this.acquireCartItemSlotLocks(manager, user?.id, [itemId]);
 
-    if (user?.id) {
-      body.user = { id: user.id } as UserEntity;
+      const cartRepo = manager.getRepository(CartEntity);
+
+      if (user?.id) {
+        body.user = { id: user.id } as UserEntity;
+
+        const existingCartRow = await cartRepo
+          .createQueryBuilder('cart')
+          .setParameters({
+            userId: user.id,
+            itemId,
+          })
+          .where('cart.user = :userId')
+          .andWhere('cart.item = :itemId')
+          .getOne();
+
+        if (existingCartRow) {
+          await cartRepo.increment({ id: existingCartRow.id }, 'count', body.count);
+          const mergedCartItem = await this.findOne(user, { id: existingCartRow.id }, { manager });
+
+          this.sendCartAddConversion(options?.yclid, mergedCartItem.item.id);
+
+          return { code: 1, cartItem: mergedCartItem };
+        }
+      }
+
+      const created = await cartRepo.save(body);
+      const cartItem = await this.findOne(user, { id: created.id }, { manager });
+
+      this.sendCartAddConversion(options?.yclid, cartItem.item.id);
+
+      return { code: 1, cartItem };
+    };
+
+    if (options?.manager) {
+      return runCreate(options.manager);
     }
 
-    const created = await cartRepo.save(body);
-    const cartItem = await this.findOne(user, { id: created.id });
-
-    this.sendCartAddConversion(options?.yclid, cartItem.item.id);
-
-    return { code: 1, cartItem };
+    return this.databaseService.getManager().transaction(runCreate);
   };
 
   public createMany = async (user: NullableParamsIdInterface, body: CartEntity[], options?: { manager?: EntityManager; }) => {
@@ -140,6 +170,12 @@ export class CartService extends BaseService {
       body.forEach((cartItem) => {
         cartItem.user = { id: user.id } as UserEntity;
       });
+
+      await this.acquireCartItemSlotLocks(
+        manager,
+        user.id,
+        body.map(({ item }) => item.id),
+      );
 
       const oldCartItems = await this.findMany(user, undefined, undefined, { manager });
 
@@ -163,6 +199,41 @@ export class CartService extends BaseService {
     }
 
     return cartItem;
+  };
+
+  /**
+   * Загружает строки корзины по id с блокировкой для оформления заказа
+   * @param cartIds - выбранные id позиций корзины
+   * @param manager - менеджер транзакции оформления
+   * @returns заблокированные строки
+   */
+  public findManyLockedByIds = async (cartIds: string[], manager: EntityManager): Promise<CartItemInterface[]> => {
+    if (_.isEmpty(cartIds)) {
+      return [];
+    }
+
+    return this.createQueryBuilder(null, { ids: cartIds }, { manager })
+      .setLock('pessimistic_write', undefined, ['cart'])
+      .orderBy('cart.id', 'ASC')
+      .getMany();
+  };
+
+  /**
+   * Сериализует записи корзины по товару в стабильном порядке itemId
+   * @param manager - менеджер текущей транзакции
+   * @param userId - id пользователя или null для гостя
+   * @param itemIds - id товаров для блокировки
+   */
+  private acquireCartItemSlotLocks = async (
+    manager: EntityManager,
+    userId: number | null | undefined,
+    itemIds: number[],
+  ): Promise<void> => {
+    const uniqueSortedItemIds = [...new Set(itemIds)].sort((leftItemId, rightItemId) => leftItemId - rightItemId);
+
+    for (const itemId of uniqueSortedItemIds) {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`cart-item:${userId ?? 'guest'}:${itemId}`]);
+    }
   };
 
   public findMany = async (user: NullableParamsIdInterface | null, oldCart?: CartItemInterface[], query?: CartQueryInterface, options?: CartOptionsInterface) => {
@@ -218,6 +289,47 @@ export class CartService extends BaseService {
     await CartEntity.delete(cartItem.id);
 
     return cartItem;
+  };
+
+  /**
+   * Возвращает доли отменённого заказа в корзину и складывает количество одного товара
+   * @param user - владелец корзины
+   * @param returnedLines - штуки заказа по товарам, до суммирования долей
+   * @param options - менеджер транзакции отмены
+   * @returns корзина после сложения
+   */
+  public addReturnedItems = async (
+    user: NullableParamsIdInterface,
+    returnedLines: { itemId: number; count: number; }[],
+    options?: { manager?: EntityManager; },
+  ) => {
+    const manager = options?.manager || this.databaseService.getManager();
+    const existing = await this.findMany(user, undefined, undefined, { manager });
+    const cartRepo = manager.getRepository(CartEntity);
+    const returnedItemIds = new Set(returnedLines.map(({ itemId }) => itemId));
+    const sortedReturnedLines = [...returnedLines].sort((leftLine, rightLine) => leftLine.itemId - rightLine.itemId);
+
+    await this.acquireCartItemSlotLocks(manager, user?.id, sortedReturnedLines.map(({ itemId }) => itemId));
+
+    for (const { itemId, count: returnedCount } of sortedReturnedLines) {
+      const refreshedExisting = await this.findMany(user, undefined, undefined, { manager });
+      const current = refreshedExisting.find(({ item }) => item.id === itemId);
+
+      if (current) {
+        await cartRepo.increment({ id: current.id }, 'count', returnedCount);
+        continue;
+      }
+
+      await cartRepo.save({
+        count: returnedCount,
+        item: { id: itemId },
+        user: user.id ? { id: user.id } : undefined,
+      } as CartEntity);
+    }
+
+    this.loggerService.info('CartService', `В корзину возвращены товары: ${[...returnedItemIds].join(', ')}`);
+
+    return this.findMany(user, undefined, undefined, { manager });
   };
 
   public deleteMany = async (user: NullableParamsIdInterface | null, ids?: string[], options?: CartOptionsInterface) => {

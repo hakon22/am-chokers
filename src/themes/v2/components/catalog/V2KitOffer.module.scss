@@ -1,0 +1,464 @@
+@use '@/themes/v2/styles/variables' as v2;
+
+.offer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 16px;
+}
+
+.offerDisclaimer {
+  margin: 0 0 4px;
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  line-height: 1.45;
+  color: v2.$v2-text-muted;
+}
+
+.kitRibbonWrap {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.kitRibbon {
+  top: 12px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: auto;
+  min-height: 28px;
+  padding: 6px 14px !important;
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  white-space: normal;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(43, 60, 95, 0.2);
+
+  :global(.ant-ribbon-content) {
+    padding: 0 !important;
+    margin: 0 !important;
+    line-height: 1.35;
+    text-align: center;
+  }
+}
+
+.kitRibbonWrap :global(.ant-ribbon-corner) {
+  color: v2.$v2-navy-primary;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  padding-top: 18px;
+  background: v2.$v2-white;
+  border: 1px solid v2.$v2-border;
+  border-radius: 12px;
+  box-shadow: v2.$v2-sh-sm;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  padding-right: 108px;
+}
+
+.benefit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-family: v2.$v2-font-sans;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: v2.$v2-navy-medium;
+  line-height: 1.2;
+
+  &::before {
+    content: '';
+    width: 16px;
+    height: 1px;
+    flex-shrink: 0;
+    background: v2.$v2-navy-medium;
+  }
+}
+
+.kitName {
+  font-family: v2.$v2-font-serif;
+  font-size: 22px;
+  font-weight: 400;
+  color: v2.$v2-navy-primary;
+  line-height: 1.2;
+}
+
+.includeLead {
+  margin: 2px 0 0;
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  line-height: 1.45;
+  color: v2.$v2-text-secondary;
+}
+
+.includeRow {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 2px;
+  padding: 10px 12px;
+  background: v2.$v2-bg-alt;
+  border: 1px solid v2.$v2-border;
+  border-radius: 10px;
+}
+
+.includeRowPreview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 2px;
+  padding: 10px 12px;
+  background: v2.$v2-bg-alt;
+  border: 1px solid v2.$v2-border;
+  border-radius: 10px;
+}
+
+.includeGroupRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-top: 2px;
+  padding: 10px 12px;
+  background: v2.$v2-bg-alt;
+  border: 1px solid v2.$v2-border;
+  border-radius: 10px;
+}
+
+.includeGroupCount {
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  line-height: 1.4;
+  color: v2.$v2-text-secondary;
+}
+
+.includeCheckbox {
+  margin-inline-end: 0;
+  align-self: center;
+}
+
+.includeImageWrap {
+  flex-shrink: 0;
+  align-self: start;
+}
+
+.includeCopy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.includeEyebrow,
+.includeEyebrowLink {
+  font-family: v2.$v2-font-sans;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: v2.$v2-navy-medium;
+  line-height: 1.2;
+}
+
+.includeEyebrowLink {
+  text-decoration: none;
+  transition: color 0.18s;
+
+  &:hover {
+    color: v2.$v2-navy-secondary;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.includeTitle,
+.includeTitleLink {
+  font-family: v2.$v2-font-sans;
+  font-size: 14px;
+  font-weight: 500;
+  color: v2.$v2-text-dark;
+  line-height: 1.35;
+}
+
+.includeTitleLink {
+  text-decoration: none;
+
+  &:hover {
+    color: v2.$v2-navy-secondary;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.includeImageLink {
+  display: block;
+  flex-shrink: 0;
+  line-height: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: opacity 0.18s;
+
+  &:hover {
+    opacity: 0.88;
+  }
+}
+
+.includeImage {
+  display: block;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 10px;
+  background: v2.$v2-bg-main;
+}
+
+.includePrice {
+  flex-shrink: 0;
+  font-family: v2.$v2-font-sans;
+  font-size: 14px;
+  font-weight: 600;
+  color: v2.$v2-navy-primary;
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  color: v2.$v2-navy-primary;
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  line-height: 1.4;
+  text-decoration: none;
+
+  &:hover .chipName {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.chipCount {
+  color: v2.$v2-text-secondary;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.itemRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.image {
+  width: 44px;
+  height: 56px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f3f1ee;
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.name {
+  font-family: v2.$v2-font-sans;
+  font-size: 14px;
+  color: v2.$v2-text-dark;
+  line-height: 1.3;
+}
+
+.price {
+  flex-shrink: 0;
+  font-family: v2.$v2-font-sans;
+  font-size: 14px;
+  font-weight: 600;
+  color: v2.$v2-navy-primary;
+  white-space: nowrap;
+}
+
+.old {
+  font-family: v2.$v2-font-sans;
+  font-size: 12px;
+  color: v2.$v2-text-muted;
+  text-decoration: line-through;
+}
+
+.counter {
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  color: v2.$v2-text-secondary;
+  line-height: 1.4;
+}
+
+.counterLink {
+  display: inline-block;
+  color: v2.$v2-navy-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.moreFooter {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid v2.$v2-border;
+}
+
+.moreLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: v2.$v2-bg-alt;
+  border: 1px solid v2.$v2-border;
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: v2.$v2-navy-secondary;
+  text-decoration: none;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+
+  &:hover {
+    background: v2.$v2-white;
+    border-color: v2.$v2-navy-medium;
+    color: v2.$v2-navy-primary;
+  }
+}
+
+.moreMuted {
+  font-family: v2.$v2-font-sans;
+  font-size: 13px;
+  line-height: 1.4;
+  color: v2.$v2-text-muted;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .offer {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .offerDisclaimer {
+    padding-inline: 0;
+  }
+
+  .card {
+    padding: 12px;
+    padding-top: 14px;
+  }
+
+  .head {
+    padding-right: 52px;
+  }
+
+  .kitName {
+    font-size: 18px;
+    line-height: 1.25;
+  }
+
+  .includeLead {
+    font-size: 12px;
+  }
+
+  .kitCardShell {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .kitDiscountBadge {
+    position: absolute;
+    top: 0;
+    inset-inline-end: 0;
+    z-index: 1;
+    display: block;
+    max-width: min(46vw, calc(100% - 24px));
+    padding: 7px 10px;
+    margin: 0;
+    box-sizing: border-box;
+    background: v2.$v2-navy-secondary;
+    color: v2.$v2-white;
+    font-family: v2.$v2-font-sans;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.2px;
+    text-align: center;
+    border-radius: 0 11px 0 8px;
+  }
+
+  .includeRow {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .includeRowPreview {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .includeTitle,
+  .includeTitleLink {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .includeImage {
+    width: 48px;
+    height: 48px;
+  }
+
+  .includePrice {
+    font-size: 13px;
+    align-self: center;
+  }
+}

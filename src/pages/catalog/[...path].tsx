@@ -7,6 +7,7 @@ import Catalog from '@/pages/catalog';
 import { ProductPage } from '@/themes/v2/components/catalog/ProductPage';
 import { VersionContext } from '@/components/Context';
 import type { ItemGroupInterface, ItemInterface } from '@/types/item/Item';
+import type { KitInterface } from '@/types/kit/Kit';
 import type { PaginationInterface } from '@/types/PaginationInterface';
 import type { ShopPagePropsInterface } from '@/lib/server/shop-page-props.interface';
 
@@ -20,6 +21,7 @@ export interface CatalogViewPropsInterface {
 
 export interface PagePropsInterface extends ShopPagePropsInterface, CatalogViewPropsInterface {
   item?: ItemInterface;
+  kits?: KitInterface[];
 }
 
 /**
@@ -30,16 +32,16 @@ export interface PagePropsInterface extends ShopPagePropsInterface, CatalogViewP
 export const getServerSideProps = async (context: GetServerSidePropsContext) =>
   getCatalogPathServerSideProps(context);
 
-const ItemPageResolver = ({ item, paginationParams }: { item: ItemInterface; paginationParams?: PaginationInterface; }) => {
+const ItemPageResolver = ({ item, paginationParams, kits = [] }: { item: ItemInterface; paginationParams?: PaginationInterface; kits?: KitInterface[]; }) => {
   const { version } = useContext(VersionContext);
   return version === 'v2'
-    ? <ProductPage item={item} paginationParams={paginationParams} />
+    ? <ProductPage item={item} paginationParams={paginationParams} kits={kits} />
     : <CardItem item={item} paginationParams={paginationParams} />;
 };
 
-const Page = ({ item, paginationParams, items = [], itemGroup, uuid = '', statistics = {} }: PagePropsInterface) => (
+const Page = ({ item, paginationParams, items = [], itemGroup, uuid = '', statistics = {}, kits = [] }: PagePropsInterface) => (
   item
-    ? <ItemPageResolver item={item} paginationParams={paginationParams} />
+    ? <ItemPageResolver item={item} paginationParams={paginationParams} kits={kits} />
     : <Catalog items={items} paginationParams={paginationParams} itemGroup={itemGroup} uuid={uuid} statistics={statistics} />
 );
 

@@ -15,7 +15,7 @@ import type { ParamsIdInterface } from '@server/types/params.id.interface';
 export class PromotionalService extends BaseService {
 
   private createQueryBuilder = (query?: PromotionalQueryInterface, options?: PromotionalOptionsInterface) => {
-    const manager = this.databaseService.getManager();
+    const manager = options?.manager ?? this.databaseService.getManager();
 
     const builder = manager.createQueryBuilder(PromotionalEntity, 'promotional')
       .select([
@@ -103,6 +103,22 @@ export class PromotionalService extends BaseService {
     }
 
     return promotional;
+  };
+
+  /**
+   * Находит промокод по id без ошибки, если запись удалена или отсутствует
+   * @param params - id промокода
+   * @param options - менеджер транзакции и связи
+   * @returns сущность или null
+   */
+  public findOneOptional = async (
+    params: ParamsIdInterface,
+    options?: PromotionalOptionsInterface,
+  ): Promise<PromotionalEntity | null> => {
+    const builder = this.createQueryBuilder(undefined, options)
+      .andWhere('promotional.id = :id', { id: params.id });
+
+    return builder.getOne();
   };
 
   public findByName = async (query: PromotionalQueryInterface) => {

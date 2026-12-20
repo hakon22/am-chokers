@@ -1,6 +1,12 @@
+import { InfoCircleFilled } from '@ant-design/icons';
+import { createElement } from 'react';
 import hotToast from 'react-hot-toast';
 
 type ToastType = 'info' | 'success' | 'warning' | 'error';
+
+const infoToastIcon = createElement(InfoCircleFilled, {
+  style: { color: '#5A6E96', fontSize: 20 },
+});
 
 /**
  * Показывает toast-уведомление заданного типа
@@ -25,6 +31,10 @@ export const toast = (text: string, type: ToastType) => {
         border: '1px solid #5A6E96',
       },
     });
+  }
+
+  if (type === 'info') {
+    return hotToast(text, { icon: infoToastIcon });
   }
 
   return hotToast(text);

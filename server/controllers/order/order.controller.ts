@@ -7,6 +7,7 @@ import { OrderService } from '@server/services/order/order.service';
 import { AuthCookieService } from '@server/services/user/auth-cookie.service';
 import { paramsIdSchema, queryOrderParams } from '@server/utilities/convertation.params';
 import { newOrderPositionValidation, orderChangeStatusValidation } from '@/validations/validations';
+import { isCheckoutRecalculationResponse } from '@server/types/order/create-order.service.result.interface';
 import type { CreateOrderInterface, OrderInterface } from '@/types/order/Order';
 
 @Singleton
@@ -99,22 +100,35 @@ export class OrderController extends BaseService {
 
   public createOne = async (req: Request, res: Response) => {
     try {
-      const { cart, promotional, delivery, user, comment } = await newOrderPositionValidation.serverValidator(req.body) as CreateOrderInterface;
+      const {
+        cart,
+        promotional,
+        delivery,
+        user,
+        comment,
+        discountSource,
+        expectedTotals,
+      } = await newOrderPositionValidation.serverValidator(req.body) as CreateOrderInterface;
 
       const yclid = getYclidFromCookieHeader(req.headers.cookie);
 
-      const {
-        order,
-        url,
-        refreshToken,
-      } = await this.orderService.createOne(
+      const createOrderResult = await this.orderService.createOne(
         cart,
         this.getCurrentUser(req) || user,
         delivery,
         comment,
         promotional,
         yclid,
+        discountSource,
+        expectedTotals,
       );
+
+      if (isCheckoutRecalculationResponse(createOrderResult)) {
+        res.json(createOrderResult);
+        return;
+      }
+
+      const { order, url, refreshToken } = createOrderResult;
 
       if (refreshToken) {
         this.authCookieService.setRefreshTokenCookie(res, refreshToken);

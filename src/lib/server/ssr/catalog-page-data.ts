@@ -1,5 +1,6 @@
 import { isEmpty } from 'lodash';
 import { Container } from 'typescript-ioc';
+import { KitService } from '@server/services/kit/kit.service';
 import { v4 as uuidv4 } from 'uuid';
 
 import { ItemGroupService } from '@server/services/item/item.group.service';
@@ -15,9 +16,11 @@ import type { ItemGroupInterface, ItemInterface } from '@/types/item/Item';
 import type { PaginationInterface } from '@/types/PaginationInterface';
 import type { ItemQueryInterface } from '@server/types/item/item.query.interface';
 import type { ItemForProductPageInterface } from '@server/utilities/map-item-for-product-page';
+import type { KitInterface } from '@/types/kit/Kit';
 
 interface CatalogListQueryInterface {
   groupIds?: CatalogIdQueryValue;
+  itemIds?: CatalogIdQueryValue;
   collectionIds?: CatalogIdQueryValue;
   compositionIds?: CatalogIdQueryValue;
   colorIds?: CatalogIdQueryValue;
@@ -45,6 +48,7 @@ export interface CatalogListPageDataInterface {
 
 export interface ProductPageDataInterface {
   item: ItemForProductPageInterface;
+  kits: KitInterface[];
   paginationParams: PaginationInterface;
 }
 
@@ -90,6 +94,7 @@ export const loadCatalogListPageData = async (
   const chunkNumber = 8;
   const filters = buildCatalogFilters(query);
   const groupIds = parseCatalogIdQueryValue(query?.groupIds);
+  const itemIds = parseCatalogIdQueryValue(query?.itemIds);
 
   const rawPageQuery = query?.page;
   const pageQueryValue = rawPageQuery === undefined
@@ -105,8 +110,9 @@ export const loadCatalogListPageData = async (
   const listQuery: ItemQueryInterface = {
     limit,
     offset: 0,
-    ...(groupIds || !isEmpty(filters) ? {} : { groupCode }),
+    ...(groupIds || itemIds || !isEmpty(filters) ? {} : { groupCode }),
     ...(groupIds ? { groupIds } : {}),
+    ...(itemIds ? { itemIds } : {}),
     ...(query?.sort ? { sort: query.sort as ItemQueryInterface['sort'] } : {}),
     ...filters,
   };
@@ -164,10 +170,25 @@ export const loadProductPageData = async (
 
     item.grades = grades;
 
+    let kits: KitInterface[] = [];
+
+    try {
+      kits = await Container.get(KitService).findForItems([item.id], userLang, {
+        preview: {
+          limit: 3,
+          excludeItemId: item.id,
+          excludeItemGroupId: item.group?.id ?? null,
+        },
+      });
+    } catch (error) {
+      loggerService.error('SSR', `loadProductPageData kits failed for #${item.id}`, error);
+    }
+
     loggerService.info('SSR', `loadProductPageData completed in ${Date.now() - startedAt}ms`);
 
     return {
       item,
+      kits,
       paginationParams: {
         limit: 10,
         offset: 0,

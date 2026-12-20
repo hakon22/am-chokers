@@ -7,6 +7,7 @@ import { DeliveryCredentialsEntity } from '@server/db/entities/delivery.credenti
 import { BaseService } from '@server/services/app/base.service';
 import { DeliveryTypeEnum } from '@server/types/delivery/enums/delivery.type.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
+import { countOriginalCartLines, getYandexUnitPriceKopecks } from '@/utilities/order/kitCheckout';
 import { OrderEntity } from '@server/db/entities/order.entity';
 import type { YandexCreateOrderResponseInterface } from '@server/types/delivery/yandex/yandex.create.order.response.interface';
 import type { YandexCreateOrderInterface } from '@server/types/delivery/yandex/yandex.create.order.interface';
@@ -44,6 +45,7 @@ export class YandexService extends BaseService {
     const credential = await this.getCredentail();
 
     const barcode = `AM-${order.id.toString().padStart(6, '0')}`;
+    const originalLineCount = countOriginalCartLines(order.positions.map(({ item }) => item.id));
 
     const request: YandexCreateOrderInterface = {
       info: {
@@ -65,18 +67,18 @@ export class YandexService extends BaseService {
         name: position.item.translations.find((translation) => translation.lang === UserLangEnum.RU)?.name as string,
         article: position.item.translations.find((translation) => translation.lang === UserLangEnum.RU)?.name as string,
         billing_details: {
-          unit_price: ((position.price - position.discountPrice) * position.count) * 100,
-          assessed_unit_price: ((position.price - position.discountPrice) * position.count) * 100,
+          unit_price: getYandexUnitPriceKopecks(position.price, position.discountPrice),
+          assessed_unit_price: getYandexUnitPriceKopecks(position.price, position.discountPrice),
         },
         place_barcode: barcode,
       }))),
       places: [
         {
           physical_dims: {
-            weight_gross: order.positions.length * 200,
-            dx: 10 * order.positions.length,
-            dy: 5 * order.positions.length,
-            dz: 10 * order.positions.length,
+            weight_gross: originalLineCount * 200,
+            dx: 10 * originalLineCount,
+            dy: 5 * originalLineCount,
+            dz: 10 * originalLineCount,
           },
           barcode,
         },

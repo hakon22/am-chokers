@@ -1,0 +1,127 @@
+:global(body.v2-theme) .percent:global(.ant-input-number-outlined) {
+  width: 120px !important;
+  height: auto;
+  padding: 0 !important;
+}
+
+:global(body.v2-theme) .percent:global(.ant-input-number-outlined) :global(.ant-input-number-input) {
+  height: auto !important;
+  padding: 10px 14px !important;
+}
+
+.form {
+  padding-bottom: 24px;
+
+  > :global(.ant-form-item:last-child) {
+    margin-bottom: 0;
+  }
+}
+
+.checkboxes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 24px;
+
+  :global(.ant-form-item) {
+    margin-bottom: 0;
+  }
+}
+
+.checkboxLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.allocationMode:global(.ant-radio-group) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  border: none !important;
+  border-radius: 0 !important;
+}
+
+.hintIcon {
+  color: rgba(0, 0, 0, 0.45);
+  cursor: help;
+  font-size: 14px;
+}
+
+:global(body.v2-theme) .hintIcon {
+  color: #a1b3cd;
+}
+
+:global(body.v2-theme) .allocationMode {
+  gap: 8px;
+
+  :global(.ant-radio-wrapper) {
+    display: flex;
+    align-items: flex-start;
+    width: 100%;
+    margin-inline-end: 0;
+    padding: 11px 14px;
+    border: 1px solid #ced3dd;
+    border-radius: 10px;
+    background: #ffffff;
+    font-family: var(--font-inter), 'Inter', sans-serif !important;
+    font-size: 13px !important;
+    line-height: 1.4;
+    color: #363b44 !important;
+    white-space: normal;
+    transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+
+    &:hover {
+      border-color: #5a6e96;
+      background: #eaeef6;
+    }
+  }
+
+  :global(.ant-radio-wrapper-checked) {
+    border-color: #2b3c5f;
+    background: rgba(59, 83, 130, 0.05);
+    color: #2b3c5f !important;
+    font-weight: 500;
+  }
+
+  :global(.ant-radio) {
+    margin-top: 2px;
+  }
+
+  :global(.ant-radio-wrapper .ant-radio-inner) {
+    width: 16px !important;
+    height: 16px !important;
+    border: 1.5px solid #ced3dd !important;
+    background: #ffffff !important;
+  }
+
+  :global(.ant-radio-wrapper:hover .ant-radio-inner) {
+    border-color: #3b5382 !important;
+  }
+
+  :global(.ant-radio-wrapper .ant-radio-checked .ant-radio-inner) {
+    border-color: #2b3c5f !important;
+    background: #ffffff !important;
+  }
+
+  :global(.ant-radio-wrapper .ant-radio-inner::after) {
+    width: 8px !important;
+    height: 8px !important;
+    margin-block-start: 0 !important;
+    margin-inline-start: 0 !important;
+    inset-block-start: 50% !important;
+    inset-inline-start: 50% !important;
+    background-color: #2b3c5f !important;
+    transform: translate(-50%, -50%) scale(0) !important;
+  }
+
+  :global(.ant-radio-wrapper .ant-radio-checked .ant-radio-inner::after) {
+    transform: translate(-50%, -50%) scale(1) !important;
+  }
+
+  :global(.ant-radio-wrapper span.ant-radio + *) {
+    padding-inline-start: 10px;
+    padding-inline-end: 0;
+  }
+}
