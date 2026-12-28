@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   computeBuyTwoGetOneBreakdown,
   getDiscountPercent,
+  getOrderUnitAmounts,
+  getPositionAmount,
   getPositionPrice,
   getPositionPriceWithDiscount,
   getPositionsPrice,
@@ -94,6 +96,54 @@ describe('getOrderPrice', () => {
 
       expect(getOrderPrice(order)).toBe(3300);
       expect(getOrderDiscount(order)).toBe(1000);
+    });
+
+    it('не назначает позиции скидку больше её стоимости и не уводит строку в минус', () => {
+      const order = makeOrder({
+        positions: [
+          makePosition({ id: 1, itemId: 10, price: 5015 }),
+          makePosition({ id: 2, itemId: 11, price: 4985 }),
+          makePosition({ id: 3, itemId: 12, price: 20 }),
+          makePosition({ id: 4, itemId: 20, price: 1000 }),
+        ],
+        promotional: makePromotional({ discount: 10019, items: [{ id: 10 }, { id: 11 }, { id: 12 }] }),
+      });
+      const positionAmounts = getPositionAmount(order);
+      const unitAmounts = getOrderUnitAmounts(order);
+
+      expect(getOrderPrice(order)).toBe(1001);
+      expect(Object.values(positionAmounts).every((amount) => amount >= 0)).toBe(true);
+      expect(unitAmounts.every(({ amount }) => amount >= 0)).toBe(true);
+      expect(positionAmounts[1] + positionAmounts[2] + positionAmounts[3] + positionAmounts[4]).toBe(1001);
+    });
+
+    it('не уводит товарную строку в минус при общей скидке больше суммы заказа', () => {
+      const order = makeOrder({
+        positions: [makePosition({ id: 1, itemId: 10, price: 1000 })],
+        deliveryPrice: 300,
+        promotional: makePromotional({ discount: 1500 }),
+      });
+      const positionAmounts = getPositionAmount(order);
+      const unitAmounts = getOrderUnitAmounts(order);
+
+      expect(getOrderPrice(order)).toBe(0);
+      expect(positionAmounts[1]).toBe(0);
+      expect(unitAmounts.every(({ amount }) => amount >= 0)).toBe(true);
+    });
+
+    it('обнуляет полностью скидочный товар и оставляет оплату на другом товаре', () => {
+      const order = makeOrder({
+        positions: [
+          makePosition({ id: 1, itemId: 10, price: 1000 }),
+          makePosition({ id: 2, itemId: 20, price: 1500 }),
+        ],
+        promotional: makePromotional({ discount: 1000, items: [{ id: 10 }] }),
+      });
+      const positionAmounts = getPositionAmount(order);
+
+      expect(getOrderPrice(order)).toBe(1500);
+      expect(positionAmounts[1]).toBe(0);
+      expect(positionAmounts[2]).toBe(1500);
     });
 
     it('A7: fixed discount with multiple units of same item', () => {

@@ -1,19 +1,11 @@
-import _ from 'lodash';
 import type { IItemWithoutData } from '@a2seven/yoo-checkout';
 
-import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import {
-  getOrderPromotionalSnapshot,
-  getSnapshotDeliveryReceiptKopecks,
-} from '@/utilities/order/applyOrderPromotionalSnapshot';
-import {
-  getOrderPrice,
-  getPositionAmount,
-  getPositionPrice,
-  getPositionPriceAfterPromotional,
-} from '@/utilities/order/getOrderPrice';
+  kopecksToRubles,
+  resolveOrderPaymentBreakdown,
+} from '@/utilities/order/resolveOrderPaymentBreakdown';
 import type { OrderInterface } from '@/types/order/Order';
-import type { OrderPositionEntity } from '@server/db/entities/order.position.entity';
+import type { OrderPaymentBreakdownInterface } from '@/utilities/order/resolveOrderPaymentBreakdown';
 
 export type AcquiringReceiptItemsResult = {
   items: IItemWithoutData[];
@@ -21,77 +13,122 @@ export type AcquiringReceiptItemsResult = {
 };
 
 /**
+ * Форматирует сумму ЮKassa: целые рубли без дробной части, иначе два знака
+ * @param kopecks - сумма в копейках
+ * @returns строка суммы для API ЮKassa
+ */
+const formatYookassaAmount = (kopecks: number): string => {
+  const rubles = kopecksToRubles(kopecks);
+
+  if (Number.isInteger(rubles)) {
+    return String(rubles);
+  }
+
+  return rubles.toFixed(2);
+};
+
+/**
+ * Собирает строку чека ЮKassa
+ * @param description - название позиции
+ * @param unitAmountKopecks - цена единицы в копейках
+ * @param quantity - количество единиц с этой ценой
+ * @returns строка receipt.items
+ */
+const buildAcquiringReceiptItem = (
+  description: string,
+  unitAmountKopecks: number,
+  quantity: number,
+): IItemWithoutData => ({
+  description,
+  amount: {
+    value: formatYookassaAmount(unitAmountKopecks),
+    currency: 'RUB',
+  },
+  quantity: String(quantity),
+  vat_code: 1,
+  payment_subject: 'commodity',
+  payment_mode: 'full_payment',
+});
+
+/**
+ * Группирует единицы позиции с одинаковой ценой в строки ЮKassa
+ * @param description - название позиции
+ * @param unitAmountsKopecks - цены единиц в копейках
+ * @returns строки чека, где quantity × amount совпадает с суммой единиц
+ */
+const groupUnitAmountsToAcquiringItems = (
+  description: string,
+  unitAmountsKopecks: number[],
+): IItemWithoutData[] => {
+  const groupedItems: IItemWithoutData[] = [];
+
+  unitAmountsKopecks.forEach((unitAmountKopecks) => {
+    const lastItem = groupedItems[groupedItems.length - 1];
+    const lastUnitAmountKopecks = lastItem
+      ? Math.round(Number(lastItem.amount.value) * 100)
+      : undefined;
+
+    if (lastItem && lastUnitAmountKopecks === unitAmountKopecks) {
+      lastItem.quantity = String(Number(lastItem.quantity) + 1);
+      return;
+    }
+
+    groupedItems.push(buildAcquiringReceiptItem(description, unitAmountKopecks, 1));
+  });
+
+  return groupedItems;
+};
+
+/**
+ * Считает сумму строк чека ЮKassa в копейках
+ * @param items - строки receipt.items
+ * @returns сумма quantity × amount по всем строкам
+ */
+export const getAcquiringReceiptItemsTotalKopecks = (items: IItemWithoutData[]): number => (
+  items.reduce((acc, item) => (
+    acc + (Math.round(Number(item.amount.value) * 100) * Number(item.quantity))
+  ), 0)
+);
+
+/**
+ * Преобразует единый расчёт в строки и сумму платежа ЮKassa
+ * @param paymentBreakdown - расчёт сумм заказа в копейках
+ * @returns строки чека и итог платежа в рублях
+ */
+export const buildAcquiringReceiptItemsFromBreakdown = (
+  paymentBreakdown: OrderPaymentBreakdownInterface,
+): AcquiringReceiptItemsResult => {
+  const items = paymentBreakdown.positions.flatMap((position) => (
+    groupUnitAmountsToAcquiringItems(
+      position.nameRu,
+      position.unitAmountsKopecks.filter((unitAmountKopecks) => unitAmountKopecks > 0),
+    )
+  ));
+
+  if (paymentBreakdown.delivery) {
+    items.push(buildAcquiringReceiptItem(
+      paymentBreakdown.delivery.nameRu,
+      paymentBreakdown.delivery.payableKopecks,
+      1,
+    ));
+  }
+
+  return {
+    items,
+    amount: kopecksToRubles(paymentBreakdown.payableKopecks),
+  };
+};
+
+/**
  * Формирует позиции чека ЮKassa для заказа.
  * @param order - заказ с позициями, доставкой и промокодом
- * @returns строки чека и итоговая сумма с учётом коррекции копеек
+ * @returns строки чека и итоговая сумма из единого расчёта
  */
-export const buildAcquiringReceiptItems = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>): AcquiringReceiptItemsResult => {
-  const promotionalSnapshot = getOrderPromotionalSnapshot(order);
-  const promotionalBuyTwoGetOne = promotionalSnapshot?.buyTwoGetOne ?? order.promotional?.buyTwoGetOne;
-  const amount = getOrderPrice(order);
-  const buyTwoGetOneAmountByPosition = promotionalBuyTwoGetOne ? getPositionAmount(order) : undefined;
-
-  const orderPositions = [...order.positions];
-
-  if (order.deliveryPrice) {
-    const deliveryPosition = {
-      count: 1,
-      price: order.deliveryPrice,
-      discountPrice: 0,
-      discount: 0,
-      grade: { id: 0, grade: 0 },
-      item: {
-        translations: [
-          { lang: UserLangEnum.RU, name: 'Доставка' },
-          { lang: UserLangEnum.EN, name: 'Delivery' },
-        ],
-      },
-    } as OrderPositionEntity;
-
-    orderPositions.push(deliveryPosition);
-  }
-
-  const items = orderPositions.filter((position) => position.price).map((position) => {
-    const isSyntheticDeliveryLine = !position.item?.id && position.grade?.id === 0;
-    let lineTotal: number;
-    if (promotionalSnapshot && isSyntheticDeliveryLine) {
-      lineTotal = +(getSnapshotDeliveryReceiptKopecks(promotionalSnapshot) / 100).toFixed(2);
-    } else if (buyTwoGetOneAmountByPosition && !_.isNil(position.id) && buyTwoGetOneAmountByPosition[position.id]) {
-      lineTotal = buyTwoGetOneAmountByPosition[position.id];
-    } else if (promotionalBuyTwoGetOne) {
-      lineTotal = getPositionPrice(position);
-    } else {
-      lineTotal = getPositionPriceAfterPromotional(position, order);
-    }
-    return {
-      description: position.item.translations.find((translation) => translation.lang === UserLangEnum.RU)?.name,
-      amount: {
-        value: lineTotal.toString(),
-        currency: 'RUB',
-      },
-      quantity: position.count.toString(),
-      vat_code: 1,
-      payment_subject: 'commodity',
-      payment_mode: 'full_payment',
-    };
-  }) as IItemWithoutData[];
-
-  const positionsAmount = items.reduce((acc, item) => acc + (+item.amount.value * 100), 0);
-  const centAmount = amount * 100;
-
-  if (centAmount !== positionsAmount && items.length) {
-    const max = Math.max(centAmount, positionsAmount);
-    const min = Math.min(centAmount, positionsAmount);
-    const difference = max - min;
-
-    if (centAmount > positionsAmount) {
-      items[0].amount.value = (((+items[0].amount.value * 100) + difference) / 100).toFixed(2);
-    } else {
-      items[0].amount.value = (((+items[0].amount.value * 100) - difference) / 100).toFixed(2);
-    }
-  }
-
-  return { items, amount };
+export const buildAcquiringReceiptItems = (
+  order: Omit<OrderInterface, 'error' | 'loadingStatus'>,
+): AcquiringReceiptItemsResult => {
+  const paymentBreakdown = resolveOrderPaymentBreakdown(order);
+  return buildAcquiringReceiptItemsFromBreakdown(paymentBreakdown);
 };
 
 /**
@@ -101,5 +138,5 @@ export const buildAcquiringReceiptItems = (order: Omit<OrderInterface, 'error' |
  */
 export const getAcquiringReceiptTotal = (order: Omit<OrderInterface, 'error' | 'loadingStatus'>): number => {
   const { items } = buildAcquiringReceiptItems(order);
-  return +items.reduce((acc, item) => acc + +item.amount.value, 0).toFixed(2);
+  return kopecksToRubles(getAcquiringReceiptItemsTotalKopecks(items));
 };

@@ -13,7 +13,7 @@ import {
 } from '@tests/order/getOrderPrice.fixtures';
 
 const sumReceiptItems = (items: ReturnType<typeof buildAcquiringReceiptItems>['items']) => +items
-  .reduce((acc, item) => acc + +item.amount.value, 0)
+  .reduce((acc, item) => acc + (+item.amount.value * +item.quantity), 0)
   .toFixed(2);
 
 describe('buildAcquiringReceiptItems', () => {
@@ -42,7 +42,8 @@ describe('buildAcquiringReceiptItems', () => {
 
     expect(amount).toBe(2301);
     expect(sumReceiptItems(items)).toBe(2301);
-    expect(items[0].amount.value).toBe('2001');
+    expect(items.some((item) => item.amount.value === '1' && item.quantity === '1')).toBe(true);
+    expect(items.some((item) => item.amount.value === '1000' && item.quantity === '2')).toBe(true);
   });
 
   it('J3: order-wide percent promo matches getOrderPrice', () => {
@@ -137,5 +138,63 @@ describe('buildAcquiringReceiptItems', () => {
     expect(amount).toBe(3200.35);
     expect(sumReceiptItems(items)).toBe(3200.35);
     expect(getOrderPrice(order)).toBe(amount);
+  });
+
+  it('не передаёт в ЮKassa нулевые и отрицательные строки', () => {
+    const overflowingDiscountOrder = makeOrder({
+      positions: [
+        makePosition({ id: 1, itemId: 10, price: 5015 }),
+        makePosition({ id: 2, itemId: 11, price: 4985 }),
+        makePosition({ id: 3, itemId: 12, price: 20 }),
+        makePosition({ id: 4, itemId: 20, price: 1000 }),
+      ],
+      promotional: makePromotional({ discount: 10019, items: [{ id: 10 }, { id: 11 }, { id: 12 }] }),
+    });
+    const zeroPriceOrder = makeOrder({
+      positions: [
+        makePosition({ id: 1, itemId: 10, price: 1000 }),
+        makePosition({ id: 2, itemId: 20, price: 1500 }),
+      ],
+      promotional: makePromotional({ discount: 1000, items: [{ id: 10 }] }),
+    });
+
+    [overflowingDiscountOrder, zeroPriceOrder].forEach((order) => {
+      const { items, amount } = buildAcquiringReceiptItems(order);
+
+      expect(items.every((item) => Number(item.amount.value) > 0)).toBe(true);
+      expect(sumReceiptItems(items)).toBe(amount);
+      expect(amount).toBe(getOrderPrice(order));
+    });
+  });
+
+  it('не оставляет положительную доставку при нулевой сумме платежа', () => {
+    const fullOrderDiscount = makeOrder({
+      positions: [makePosition({ id: 1, itemId: 10, price: 1000 })],
+      deliveryPrice: 300,
+      promotional: makePromotional({ discount: 1500 }),
+    });
+    const fullItemDiscount = makePickupOrder({
+      positions: [makePosition({ id: 1, itemId: 10, price: 1000 })],
+      promotional: makePromotional({ discount: 1000, items: [{ id: 10 }] }),
+    });
+    const partialDiscount = makeOrder({
+      positions: [makePosition({ id: 1, itemId: 10, price: 1000 })],
+      deliveryPrice: 300,
+      promotional: makePromotional({ discount: 200 }),
+    });
+
+    [fullOrderDiscount, fullItemDiscount].forEach((order) => {
+      const { items, amount } = buildAcquiringReceiptItems(order);
+
+      expect(amount).toBe(0);
+      expect(items).toEqual([]);
+      expect(sumReceiptItems(items)).toBe(0);
+    });
+
+    const partialReceipt = buildAcquiringReceiptItems(partialDiscount);
+    expect(partialReceipt.amount).toBe(getOrderPrice(partialDiscount));
+    expect(partialReceipt.amount).toBeGreaterThan(0);
+    expect(sumReceiptItems(partialReceipt.items)).toBe(partialReceipt.amount);
+    expect(partialReceipt.items.every((item) => Number(item.amount.value) > 0)).toBe(true);
   });
 });

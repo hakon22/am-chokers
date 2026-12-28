@@ -4,6 +4,7 @@ import {
   getOrderPromotionalSnapshot,
   getSnapshotDeliveryReceiptKopecks,
 } from '@/utilities/order/applyOrderPromotionalSnapshot';
+import { distributeKopecksByLargestRemainder } from '@/utilities/order/distributeKopecksByLargestRemainder';
 import type { OrderInterface } from '@/types/order/Order';
 import type { OrderPositionInterface } from '@/types/order/OrderPosition';
 import type { PromotionalInterface } from '@/types/promotional/PromotionalInterface';
@@ -214,32 +215,45 @@ const isItemRestrictedFixedDiscount = (promotional?: PromotionalInterface) => Bo
 
 /**
  * Распределяет фиксированную скидку по позициям пропорционально их стоимости.
+ * Скидка позиции не превышает её стоимость, остаток копеек получают только строки с доступной суммой.
  * @param positions - подходящие позиции
  * @param totalDiscountAmount - общая сумма скидки в рублях
  * @returns скидка по id позиции
  */
 const distributeFixedDiscountAcrossPositions = (positions: OrderPositionInterface[], totalDiscountAmount: number) => {
   const discountByPosition: Record<string | number, number> = {};
-  if (!positions.length || !totalDiscountAmount) {
+  if (_.isEmpty(positions) || !totalDiscountAmount) {
     return discountByPosition;
   }
 
-  const eligibleTotalInCents = positions.reduce(
-    (acc, position) => acc + Math.round(getPositionPrice(position) * 100),
-    0,
-  );
-  const totalDiscountInCents = Math.round(totalDiscountAmount * 100);
-  let allocatedDiscountInCents = 0;
+  const positionPriceInCentsByKey: Record<string, number> = {};
+  const eligibleTotalInCents = positions.reduce((accumulator, position, positionIndex) => {
+    const positionPriceInCents = Math.round(getPositionPrice(position) * 100);
+    positionPriceInCentsByKey[getPositionLineKey(position, positionIndex)] = positionPriceInCents;
+    return accumulator + positionPriceInCents;
+  }, 0);
+  const totalDiscountInCents = Math.min(Math.round(totalDiscountAmount * 100), eligibleTotalInCents);
+  const remainingPayableInCents = eligibleTotalInCents - totalDiscountInCents;
+  const shares = positions.map((position, positionIndex) => {
+    const key = getPositionLineKey(position, positionIndex);
+    const positionPriceInCents = positionPriceInCentsByKey[key];
+
+    return {
+      key,
+      exactKopecks: eligibleTotalInCents
+        ? (remainingPayableInCents * positionPriceInCents) / eligibleTotalInCents
+        : 0,
+      eligible: Boolean(positionPriceInCents),
+      maxKopecks: positionPriceInCents,
+    };
+  });
+  const lineAmountByKey = distributeKopecksByLargestRemainder(shares, remainingPayableInCents);
 
   positions.forEach((position, positionIndex) => {
-    const positionPriceInCents = Math.round(getPositionPrice(position) * 100);
-    const positionDiscountInCents = positionIndex === positions.length - 1
-      ? totalDiscountInCents - allocatedDiscountInCents
-      : Math.floor((totalDiscountInCents * positionPriceInCents) / eligibleTotalInCents);
-
-    if (positionIndex !== positions.length - 1) {
-      allocatedDiscountInCents += positionDiscountInCents;
-    }
+    const key = getPositionLineKey(position, positionIndex);
+    const positionPriceInCents = positionPriceInCentsByKey[key];
+    const lineAmountInCents = lineAmountByKey[key] ?? 0;
+    const positionDiscountInCents = Math.min(positionPriceInCents, positionPriceInCents - lineAmountInCents);
 
     discountByPosition[position.id] = +(positionDiscountInCents / 100).toFixed(2);
   });
@@ -306,7 +320,7 @@ export const getPositionPriceAfterPromotional = (position: OrderPositionInterfac
     const discountByPosition = getItemRestrictedFixedDiscountByPosition(order);
     const positionDiscount = discountByPosition[position.id] ?? 0;
 
-    return +(positionPrice - positionDiscount).toFixed(2);
+    return Math.max(0, +(positionPrice - positionDiscount).toFixed(2));
   }
 
   let positionDiscountPercent = getDiscountPercent(order.positions, order.deliveryPrice, promotional);
@@ -339,7 +353,7 @@ export const getPositionPriceWithDiscount = (position: OrderPositionInterface, p
   const price = getPositionPrice(position);
   const discount = (price * percent) / 100;
 
-  return +(price - discount).toFixed(2);
+  return Math.max(0, +(price - discount).toFixed(2));
 };
 
 export const getOrderDiscount = (order: OrderForPriceCalculation) => {

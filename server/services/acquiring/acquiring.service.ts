@@ -12,9 +12,17 @@ import { YookassaErrorTranslate } from '@server/types/acquiring/enums/yookassa.e
 import { AcquiringTransactionEntity } from '@server/db/entities/acquiring.transaction.entity';
 import { AcquiringCredentialsEntity } from '@server/db/entities/acquiring.credentials.entity';
 import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues.service';
-import { getOrderPrice, getOrderUnitAmounts } from '@/utilities/order/getOrderPrice';
+import { getOrderPrice } from '@/utilities/order/getOrderPrice';
+import { getNpdReceiptItemsTotalKopecks } from '@/utilities/order/buildNpdReceiptItems';
+import { buildPaidOrderNpdReceiptItems } from '@/utilities/order/buildPaidOrderNpdReceiptItems';
 import { getOrderPromotionalSnapshot } from '@/utilities/order/applyOrderPromotionalSnapshot';
-import { buildAcquiringReceiptItems } from '@/utilities/order/buildAcquiringReceiptItems';
+import { buildAcquiringReceiptItemsFromBreakdown } from '@/utilities/order/buildAcquiringReceiptItems';
+import { resolveOrderPaymentBreakdown } from '@/utilities/order/resolveOrderPaymentBreakdown';
+import { moneyToKopecks } from '@/utilities/order/resolveCheckoutSettlement';
+import {
+  compareWebhookAndTransactionAmount,
+  formatWebhookTransactionAmountMismatchMessage,
+} from '@/utilities/order/resolveWebhookTransactionAmount';
 import { routes } from '@/routes';
 import { ItemEntity } from '@server/db/entities/item.entity';
 import { ItemHistoryService, ITEM_HISTORY_FIELD_YOOKASSA_INVOICE_ID } from '@server/services/item/item.history.service';
@@ -31,7 +39,6 @@ import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
 import { getDeliveryTypeTranslate } from '@/utilities/order/getDeliveryTypeTranslate';
 import { getRussianPostRussianPostTranslate } from '@/utilities/order/getRussianPostTypeTranslate';
 import type { OrderInterface } from '@/types/order/Order';
-import type { OrderPositionEntity } from '@server/db/entities/order.position.entity';
 
 type Data = {
   userName: string;
@@ -116,6 +123,7 @@ export class AcquiringService extends BaseService {
       }
 
       if (payment.status === 'succeeded') {
+        this.logWebhookAndTransactionAmountMismatch(transaction, payment);
         await this.successfulPayment(transaction);
       } else if (payment.status === 'canceled') {
         const { reason, party } = payment.cancellation_details;
@@ -131,6 +139,12 @@ export class AcquiringService extends BaseService {
   };
 
   public createOrder = async (order: OrderInterface | OrderEntity, type: AcquiringTypeEnum, lang: UserLangEnum) => {
+    const payableRubles = getOrderPrice(order);
+
+    if (!payableRubles) {
+      return this.completeZeroAmountOrder(order);
+    }
+
     const credential = await AcquiringCredentialsEntity.findOne({ where: { issuer: type, isDevelopment: process.env.NODE_ENV === 'development' } });
 
     if (!credential || credential?.deleted) {
@@ -150,7 +164,10 @@ export class AcquiringService extends BaseService {
 
     this.assertReceiptPositionsWithinLimit(order.positions, order.deliveryPrice, lang);
 
-    const { items, amount } = buildAcquiringReceiptItems(order);
+    const paymentBreakdown = resolveOrderPaymentBreakdown(order, {
+      payableKopecks: moneyToKopecks(payableRubles),
+    });
+    const { items, amount } = buildAcquiringReceiptItemsFromBreakdown(paymentBreakdown);
 
     const data: Data = {
       userName: credential.login,
@@ -240,6 +257,51 @@ export class AcquiringService extends BaseService {
       }
       throw new Error(error.description);
     }
+  };
+
+  /**
+   * Завершает заказ с нулевой суммой без ЮKassa, чека НПД и платёжного чека.
+   * @param order - неоплаченный заказ с нулевым итогом
+   * @returns URL страницы успешной оплаты для редиректа клиента
+   */
+  public completeZeroAmountOrder = async (order: OrderInterface | OrderEntity): Promise<string> => {
+    const successUrl = '/payment/success';
+    const transactionId = `zero-${order.id}-${uuidv4()}`;
+
+    this.loggerService.info(
+      this.TAG,
+      `Заказ №${order.id} с нулевой суммой завершён без онлайн-оплаты и без чека НПД`,
+    );
+
+    const savedTransaction = await AcquiringTransactionEntity.save({
+      order: { id: order.id },
+      amount: 0,
+      transactionId,
+      url: successUrl,
+      type: AcquiringTypeEnum.YOOKASSA,
+    } as AcquiringTransactionEntity);
+
+    const transaction = await AcquiringTransactionEntity.findOne({
+      where: { id: savedTransaction.id },
+      relations: [
+        'order',
+        'order.user',
+        'order.promotional',
+        'order.promotional.items',
+        'order.delivery',
+        'order.positions',
+        'order.positions.item',
+        'order.positions.item.translations',
+      ],
+    });
+
+    if (_.isNil(transaction)) {
+      throw new Error(`Не удалось загрузить нулевую транзакцию для заказа №${order.id}`);
+    }
+
+    await this.markOrderPaidFromTransaction(transaction);
+
+    return successUrl;
   };
 
   /**
@@ -345,12 +407,35 @@ export class AcquiringService extends BaseService {
   };
 
   /**
+   * Пишет в журнал расхождение суммы вебхука и суммы транзакции
+   * @param transaction - транзакция, найденная по идентификатору платежа
+   * @param payment - уведомление ЮKassa
+   */
+  private logWebhookAndTransactionAmountMismatch = (
+    transaction: AcquiringTransactionEntity,
+    payment: Payment,
+  ): void => {
+    const comparison = compareWebhookAndTransactionAmount(payment.amount?.value, transaction.amount);
+
+    if (!comparison.hasMismatch) {
+      return;
+    }
+
+    const { order } = transaction;
+    this.loggerService.error(
+      this.TAG,
+      formatWebhookTransactionAmountMismatchMessage(order.id, payment.id, comparison),
+    );
+  };
+
+  /**
    * Обрабатывает успешную оплату из вебхука ЮKassa: статус заказа, уведомления, НПД-чек и Метрику.
    * @param transaction - транзакция в статусе CREATE со связанным заказом
    */
   private successfulPayment = async (transaction: AcquiringTransactionEntity) => {
     try {
       const { order } = transaction;
+      const paidKopecks = moneyToKopecks(transaction.amount);
 
       await this.markOrderPaidFromTransaction(transaction);
 
@@ -401,41 +486,21 @@ export class AcquiringService extends BaseService {
         `${process.env.NEXT_PUBLIC_PRODUCTION_HOST}${routes.page.admin.allOrders}/${order.id}`,
       ];
 
-      const positions = [...order.positions];
-
-      if (order.deliveryPrice) {
-        const deliveryPosition = {
-          id: 0,
-          count: 1,
-          price: order.deliveryPrice,
-          discountPrice: 0,
-          discount: 0,
-          grade: { id: 0, grade: 0 },
-          item: {
-            translations: [
-              { lang: UserLangEnum.RU, name: 'Доставка' },
-              { lang: UserLangEnum.EN, name: 'Delivery' },
-            ],
-          },
-        } as OrderPositionEntity;
-
-        positions.push(deliveryPosition);
-      }
-
-      const orderWithReceiptPositions = { ...order, positions } as OrderInterface;
-      const unitAmounts = getOrderUnitAmounts({ ...orderWithReceiptPositions, deliveryPrice: 0 });
-      const items = unitAmounts.map(({ positionIndex, amount }) => ({
-        name: positions[positionIndex].item.translations.find(({ lang }) => lang === UserLangEnum.RU)?.name as string,
-        quantity: 1,
-        amount,
-      }));
-      const receiptAmountInCents = items.reduce((acc, item) => acc + (Math.round(Number(item.amount) * 100) * item.quantity), 0);
-      const orderAmountInCents = Math.round(getOrderPrice(order) * 100);
-
-      if (receiptAmountInCents !== orderAmountInCents) {
+      const calculatedKopecks = moneyToKopecks(getOrderPrice(order));
+      if (calculatedKopecks !== paidKopecks) {
         this.loggerService.error(
           this.TAG,
-          `Расхождение суммы НПД-чека и заказа №${order.id}: чек ${receiptAmountInCents / 100}, заказ ${orderAmountInCents / 100}`,
+          `Расхождение суммы заказа №${order.id} и фактической оплаты: заказ ${calculatedKopecks / 100}, оплата ${paidKopecks / 100}`,
+        );
+      }
+
+      const items = buildPaidOrderNpdReceiptItems(order, paidKopecks);
+      const receiptAmountInCents = getNpdReceiptItemsTotalKopecks(items);
+
+      if (receiptAmountInCents !== paidKopecks) {
+        this.loggerService.error(
+          this.TAG,
+          `Расхождение суммы НПД-чека и оплаты заказа №${order.id}: чек ${receiptAmountInCents / 100}, оплата ${paidKopecks / 100}`,
           { items },
         );
       }
