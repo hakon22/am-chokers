@@ -1,7 +1,7 @@
 import type { DurationInputArg1, unitOfTime } from 'moment';
 
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
-import { getMoscowDayStart } from '@server/utilities/moscow-time';
+import { getMoscowDayStart } from '@shared/moscow-time';
 import type { DatePeriodQueryInterface } from '@server/types/reports/date-period-query.interface';
 
 export const getDateFormat = (group: ChartPeriodEnum): string => {

@@ -2,7 +2,7 @@ import { Container } from 'typescript-ioc';
 import 'dotenv/config';
 
 import { PromotionalEntity } from '@server/db/entities/promotional.entity';
-import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time'; 
+import { isMoscowCalendarDayBetween } from '@shared/moscow-time';
 import { LoggerService } from '@server/services/app/logger.service';
 import { DatabaseService } from '@server/db/database.service';
 

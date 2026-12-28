@@ -7,7 +7,7 @@ import { BaseService } from '@server/services/app/base.service';
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { SiteSettingsKeyEnum } from '@server/types/site/site-settings-key.enum';
-import { getMoscowDayStart } from '@server/utilities/moscow-time';
+import { getMoscowDayStart } from '@shared/moscow-time';
 import type { SiteSettingsJsonValue } from '@server/types/site/site-settings-json-value.type';
 import type { PickupBlockedDateRangeInterface } from '@server/types/site/pickup-blocked-date-range.interface';
 import type { SiteVersion } from '@/types/SiteVersion';

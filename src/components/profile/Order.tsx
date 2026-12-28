@@ -8,6 +8,7 @@ import cn from 'classnames';
 import Link from 'next/link';
 
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
+import { formatMoscowTime } from '@shared/moscow-time';
 import { useAppDispatch, useAppSelector } from '@/hooks/reduxHooks';
 import { createGrade, selectors } from '@/slices/orderSlice';
 import { routes } from '@/routes';
@@ -232,7 +233,7 @@ export const Order = ({ orderId, order: orderParams }: { orderId: number; order?
                     {order.delivery.type === DeliveryTypeEnum.PICKUP && order.delivery.deliveryDateTime && (
                       <div className="d-flex justify-content-between">
                         <span>{tCart('deliveryDateTime')}</span>
-                        <span className="fw-500">{moment(order.delivery.deliveryDateTime).format(DateFormatEnum.DD_MM_YYYY_HH_MM)}</span>
+                        <span className="fw-500">{formatMoscowTime(order.delivery.deliveryDateTime, DateFormatEnum.DD_MM_YYYY_HH_MM)}</span>
                       </div>
                     )}
                     {order.delivery.type === DeliveryTypeEnum.PICKUP && order.delivery.telegramNickname && (

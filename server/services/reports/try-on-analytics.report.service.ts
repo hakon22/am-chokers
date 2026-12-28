@@ -8,7 +8,7 @@ import { OrderPositionEntity } from '@server/db/entities/order.position.entity';
 import { AcquiringTransactionEntity } from '@server/db/entities/acquiring.transaction.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
-import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
+import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@shared/moscow-time';
 import { getPositionPrice } from '@/utilities/order/getOrderPrice';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
 import { AiTryOnLogStatusEnum } from '@server/types/ai/enums/ai-try-on-log-status.enum';

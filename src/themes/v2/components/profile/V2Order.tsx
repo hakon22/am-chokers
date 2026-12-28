@@ -9,6 +9,7 @@ import cn from 'classnames';
 import { isEmpty, isNil } from 'lodash';
 
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
+import { formatMoscowTime } from '@shared/moscow-time';
 import { useAppDispatch, useAppSelector } from '@/hooks/reduxHooks';
 import { useUserLang } from '@/hooks/useUserLang';
 import { createGrade, selectors, payOrder } from '@/slices/orderSlice';
@@ -404,7 +405,7 @@ export const V2Order = ({ orderId, order: orderParams, onAdminOrderUpdated }: {
             {order.delivery.type === DeliveryTypeEnum.PICKUP && order.delivery.deliveryDateTime && (
               <div className={styles.infoRow}>
                 <span className={styles.infoLabel}>{tCart('deliveryDateTime')}</span>
-                <span className={styles.infoValue}>{moment(order.delivery.deliveryDateTime).format(DateFormatEnum.DD_MM_YYYY_HH_MM)}</span>
+                <span className={styles.infoValue}>{formatMoscowTime(order.delivery.deliveryDateTime, DateFormatEnum.DD_MM_YYYY_HH_MM)}</span>
               </div>
             )}
             <div className={styles.infoRow}>

@@ -5,7 +5,7 @@ import { Singleton } from 'typescript-ioc';
 import { OrderEntity } from '@server/db/entities/order.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
-import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
+import { formatMoscowTime, getMoscowDayEndIso, getMoscowDayStartIso } from '@shared/moscow-time';
 import { resolveOrderPromotionalDisplayName } from '@/utilities/order/applyOrderPromotionalSnapshot';
 import { getOrderPrice, getPositionPrice } from '@/utilities/order/getOrderPrice';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';

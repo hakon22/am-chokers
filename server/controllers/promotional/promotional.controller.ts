@@ -7,7 +7,7 @@ import { CartService } from '@server/services/cart/cart.service';
 import { newPromotionalValidation, queryActivatePromotionalParams } from '@/validations/validations';
 import { PromotionalService } from '@server/services/promotional/promotional.service';
 import { paramsIdSchema, queryPromotionalParams } from '@server/utilities/convertation.params';
-import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
+import { isMoscowCalendarDayBetween } from '@shared/moscow-time';
 
 @Singleton
 export class PromotionalController extends BaseService {

@@ -4,7 +4,7 @@ import moment from 'moment';
 import { YandexDirectStatisticsEntity } from '@server/db/entities/yandex.direct.statistics.entity';
 import { BaseService } from '@server/services/app/base.service';
 import { getDateFormat } from '@server/utilities/chart-dates-generator';
-import { getMoscowDayEndIso, getMoscowDayStartIso, toMoscowTime } from '@server/utilities/moscow-time';
+import { getMoscowDayEndIso, getMoscowDayStartIso, toMoscowTime } from '@shared/moscow-time';
 import { ChartPeriodEnum } from '@server/types/reports/enums/chart-period.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import type { DatePeriodQueryInterface } from '@server/types/reports/date-period-query.interface';

@@ -35,7 +35,7 @@ import { CreateOrderCheckoutTransactionOutcomeEnum } from '@server/types/order/e
 import { OrderDiscountSourceEnum } from '@server/types/order/enums/order.discount.source.enum';
 import { isCreateOrderCheckoutRecalculationTransaction } from '@server/types/order/create-order.checkout.transaction.result.interface';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
-import { isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
+import { isMoscowCalendarDayBetween } from '@shared/moscow-time';
 import { PromotionalEntity } from '@server/db/entities/promotional.entity';
 import type { CartItemInterface } from '@/types/cart/Cart';
 import type { OrderQueryInterface } from '@server/types/order/order.query.interface';

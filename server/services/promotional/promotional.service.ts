@@ -6,7 +6,7 @@ import { BaseService } from '@server/services/app/base.service';
 import { DateFormatEnum } from '@/utilities/enums/date.format.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
 import { TransactionStatusEnum } from '@server/types/acquiring/enums/transaction.status.enum';
-import { formatMoscowTime, getMoscowNow, isMoscowCalendarDayBetween } from '@server/utilities/moscow-time';
+import { formatMoscowTime, getMoscowNow, isMoscowCalendarDayBetween } from '@shared/moscow-time';
 import type { PromotionalQueryInterface } from '@server/types/promotional/promotional.query.interface';
 import type { PromotionalOptionsInterface } from '@server/types/promotional/promotional.options.interface';
 import type { ParamsIdInterface } from '@server/types/params.id.interface';

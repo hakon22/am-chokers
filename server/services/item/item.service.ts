@@ -14,7 +14,7 @@ import { ItemTranslateEntity } from '@server/db/entities/item.translate.entity';
 import { DeferredPublicationEntity } from '@server/db/entities/deferred.publication.entity';
 import { ItemGroupEntity } from '@server/db/entities/item.group.entity';
 import { TranslationHelper } from '@server/utilities/translation.helper';
-import { getMoscowDayStart, getMoscowTomorrowStart } from '@server/utilities/moscow-time';
+import { getMoscowDayStart, getMoscowTomorrowStart } from '@shared/moscow-time';
 import { UploadPathService } from '@server/services/storage/upload.path.service';
 import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues.service';
 import { DeferredPublicationService } from '@server/services/deferred-publication/deferred-publication.service';

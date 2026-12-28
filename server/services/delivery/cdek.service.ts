@@ -4,7 +4,7 @@ import { Container, Singleton } from 'typescript-ioc';
 import type { Request, Response } from 'express';
 
 import { BaseService } from '@server/services/app/base.service';
-import { getMoscowNow } from '@server/utilities/moscow-time';
+import { getMoscowNow } from '@shared/moscow-time';
 import { OrderService } from '@server/services/order/order.service';
 import { BullMQQueuesService } from '@microservices/sender/queues/bull-mq-queues.service';
 import { DeliveryCredentialsEntity } from '@server/db/entities/delivery.credentials.entity';

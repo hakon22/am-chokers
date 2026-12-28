@@ -7,7 +7,7 @@ import { BaseService } from '@server/services/app/base.service';
 import { YandexMetrikaOfflineConversionService } from '@server/services/integration/yandex-metrika-offline-conversion.service';
 import { UserRoleEnum } from '@server/types/user/enums/user.role.enum';
 import { UserLangEnum } from '@server/types/user/enums/user.lang.enum';
-import { getMoscowDayEndIso, getMoscowDayStartIso } from '@server/utilities/moscow-time';
+import { getMoscowDayEndIso, getMoscowDayStartIso } from '@shared/moscow-time';
 import type { NullableParamsIdInterface, ParamsIdStringInterface } from '@server/types/params.id.interface';
 import type { CartQueryInterface } from '@server/types/cart/cart.query.interface';
 import type { CartOptionsInterface } from '@server/types/cart/cart.options.interface';
